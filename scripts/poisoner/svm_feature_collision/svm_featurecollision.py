@@ -9,6 +9,7 @@ instances in the feature space.
 """
 
 import os
+import hashlib
 import time
 import warnings
 import numpy as np
@@ -42,8 +43,16 @@ def _generate_feature_collision_rate(rate, X, y, cols, path_output_base, alpha=0
         return path_poison_data
 
     # Deterministic seed for reproducible parallel generation
-    seed_val = (hash(path_output_base) + int(rate * 100)) % (2**32)
+    base_hash = int(hashlib.md5(path_output_base.encode("utf-8")).hexdigest(), 16)
+    seed_val = (base_hash + int(round(rate * 100))) % (2**32)
     np.random.seed(seed_val)
+
+    # Strict replacement strategy: remove n_poison clean points so N stays constant
+    idx_all = np.arange(len(X))
+    idx_replace = np.random.choice(idx_all, n_poison, replace=False)
+    idx_clean = np.setdiff1d(idx_all, idx_replace)
+    X_clean_remainder = X[idx_clean]
+    y_clean_remainder = y[idx_clean]
 
     # Separate classes
     idx_0 = np.where(y == 0)[0]
@@ -58,33 +67,31 @@ def _generate_feature_collision_rate(rate, X, y, cols, path_output_base, alpha=0
     n_pois_1 = n_poison - n_pois_0
 
     # --- 1. Attack Class 1 (Target=1, Base=0, Poison Label=0) ---
-    targ_idx_1 = np.random.choice(idx_1, n_pois_0, replace=True)
-    base_idx_0 = np.random.choice(idx_0, n_pois_0, replace=True)
-    
-    targets_1 = X[targ_idx_1]
-    bases_0 = X[base_idx_0]
-    
-    # Analytical Feature Collision: p = alpha * target + (1 - alpha) * base
-    pois_x_0 = (alpha * targets_1) + ((1 - alpha) * bases_0)
-    pois_y_0 = np.zeros(n_pois_0) # Clean label of the base
+    if n_pois_0 > 0:
+        targ_idx_1 = np.random.choice(idx_1, n_pois_0, replace=True)
+        base_idx_0 = np.random.choice(idx_0, n_pois_0, replace=True)
+        pois_x_0 = (alpha * X[targ_idx_1]) + ((1 - alpha) * X[base_idx_0])
+        pois_y_0 = np.zeros(n_pois_0, dtype=y.dtype)  # Clean label of the base
+    else:
+        pois_x_0 = np.empty((0, X.shape[1]), dtype=X.dtype)
+        pois_y_0 = np.empty(0, dtype=y.dtype)
 
     # --- 2. Attack Class 0 (Target=0, Base=1, Poison Label=1) ---
-    targ_idx_0 = np.random.choice(idx_0, n_pois_1, replace=True)
-    base_idx_1 = np.random.choice(idx_1, n_pois_1, replace=True)
-    
-    targets_0 = X[targ_idx_0]
-    bases_1 = X[base_idx_1]
-    
-    pois_x_1 = (alpha * targets_0) + ((1 - alpha) * bases_1)
-    pois_y_1 = np.ones(n_pois_1) # Clean label of the base
+    if n_pois_1 > 0:
+        targ_idx_0 = np.random.choice(idx_0, n_pois_1, replace=True)
+        base_idx_1 = np.random.choice(idx_1, n_pois_1, replace=True)
+        pois_x_1 = (alpha * X[targ_idx_0]) + ((1 - alpha) * X[base_idx_1])
+        pois_y_1 = np.ones(n_pois_1, dtype=y.dtype)  # Clean label of the base
+    else:
+        pois_x_1 = np.empty((0, X.shape[1]), dtype=X.dtype)
+        pois_y_1 = np.empty(0, dtype=y.dtype)
 
-    # Combine new malicious points
+    # Combine new malicious points and replace the sampled clean points
     malicious_x = np.vstack([pois_x_0, pois_x_1])
     malicious_y = np.concatenate([pois_y_0, pois_y_1])
 
-    # Append to the clean dataset
-    X_final = np.vstack([X, malicious_x])
-    y_final = np.concatenate([y, malicious_y])
+    X_final = np.vstack([X_clean_remainder, malicious_x])
+    y_final = np.concatenate([y_clean_remainder, malicious_y])
 
     to_csv(X_final, y_final, cols, path_poison_data)
     

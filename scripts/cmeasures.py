@@ -9,6 +9,10 @@ from tqdm import tqdm
 from pymfe.mfe import MFE
 import pyarrow.csv as pv
 
+# PyMFE 0.4.3 references np.asfarray, which was removed in NumPy 2.0.
+if not hasattr(np, "asfarray"):
+    np.asfarray = lambda a, dtype=float: np.asarray(a, dtype=dtype)
+
 logger = logging.getLogger("CMeasures")
 
 def table_to_numpy(table):

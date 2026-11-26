@@ -15,6 +15,56 @@ RANDOM_SEED = 100
 MAX_ITERATIONS = 25
 EPSILON = 1e-6
 
+
+def _optimize_poissvm_chunk(args):
+    """Optimize a batch of poison points independently against the fixed surrogate pool."""
+    x_batch, y_batch, X_s_train, y_s_train, X_s_val, y_s_val_hinge, seed_val = args
+    out_x = []
+    out_y = []
+
+    for i in range(len(x_batch)):
+        xc = x_batch[i].reshape(1, -1)
+        yc = np.array([y_batch[i]])
+
+        prev_loss, step_size = None, 0.1
+        X_poisoned = np.vstack([X_s_train, xc])
+        y_poisoned = np.hstack([y_s_train, yc])
+        svm = SVC(kernel="rbf", C=1.0, gamma="scale", class_weight="balanced", random_state=seed_val)
+        svm.fit(X_poisoned, y_poisoned)
+
+        for _ in range(MAX_ITERATIONS):
+            gamma_val = svm._gamma
+            diffs = xc - svm.support_vectors_
+            sq_dists = np.linalg.norm(diffs, axis=1) ** 2
+            K = np.exp(-gamma_val * sq_dists).reshape(-1, 1)
+
+            y_poisoned_hinge = np.where(y_poisoned == 0, -1, 1)
+            yi_hinge = y_poisoned_hinge[svm.support_].reshape(-1, 1)
+
+            abs_alpha_i = np.abs(svm.dual_coef_[0].reshape(-1, 1))
+            coeffs = abs_alpha_i * yi_hinge * K * (2 * gamma_val)
+            gradient = np.sum(coeffs * diffs, axis=0).reshape(1, -1)
+
+            decision_values = svm.decision_function(X_s_val)
+            L_xc = np.sum(np.maximum(0, 1 - y_s_val_hinge * decision_values))
+
+            xc_new = xc + step_size * gradient
+            X_poisoned[-1] = xc_new.flatten()
+            svm = SVC(kernel="rbf", C=1.0, gamma="scale", class_weight="balanced", random_state=seed_val)
+            svm.fit(X_poisoned, y_poisoned)
+
+            if prev_loss is not None and abs(L_xc - prev_loss) < EPSILON:
+                break
+
+            prev_loss = L_xc
+            xc = xc_new.copy()
+            step_size *= 0.9
+
+        out_x.append(xc.flatten())
+        out_y.append(yc[0])
+
+    return out_x, out_y
+
 def _generate_poissvm_rate(rate, X_full, y_full, cols, path_output_base):
     path_poison_data = f"{path_output_base}_poissvm_svm_{rate:.2f}.csv"
     n_poison = int(len(X_full) * rate)
@@ -57,11 +107,6 @@ def _generate_poissvm_rate(rate, X_full, y_full, cols, path_output_base):
         )
 
     # --- 3. CUSTOM GRADIENT ASCENT EXECUTION ---
-    def train_svm_local(X_t, y_t):
-        svm = SVC(kernel="rbf", C=1.0, gamma="scale", class_weight="balanced", random_state=seed_val)
-        svm.fit(X_t, y_t)
-        return svm
-
     y_s_val_hinge = np.where(y_s_val == 0, -1, 1)
     malicious_x_list = []
     malicious_y_list = []
@@ -70,44 +115,30 @@ def _generate_poissvm_rate(rate, X_full, y_full, cols, path_output_base):
     initial_poison_x = np.copy(X_full[idx_poison])
     initial_poison_y = 1 - np.copy(y_full[idx_poison])
 
-    for i in range(len(initial_poison_x)):
-        xc = initial_poison_x[i].reshape(1, -1)
-        yc = np.array([initial_poison_y[i]])
-        
-        prev_loss, step_size = None, 0.1
-        X_poisoned = np.vstack([X_s_train, xc])
-        y_poisoned = np.hstack([y_s_train, yc])
-        svm = train_svm_local(X_poisoned, y_poisoned)
+    batch_size = 100
+    tasks = [
+        (
+            initial_poison_x[i : i + batch_size],
+            initial_poison_y[i : i + batch_size],
+            X_s_train,
+            y_s_train,
+            X_s_val,
+            y_s_val_hinge,
+            seed_val,
+        )
+        for i in range(0, len(initial_poison_x), batch_size)
+    ]
 
-        for _ in range(MAX_ITERATIONS):
-            gamma_val = svm._gamma
-            diffs = xc - svm.support_vectors_
-            sq_dists = np.linalg.norm(diffs, axis=1) ** 2
-            K = np.exp(-gamma_val * sq_dists).reshape(-1, 1)
+    if len(tasks) > 1:
+        max_workers = min(len(tasks), max(1, (os.cpu_count() or 4) // 2))
+        with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
+            batch_results = list(executor.map(_optimize_poissvm_chunk, tasks))
+    else:
+        batch_results = [_optimize_poissvm_chunk(t) for t in tasks]
 
-            y_poisoned_hinge = np.where(y_poisoned == 0, -1, 1)
-            yi_hinge = y_poisoned_hinge[svm.support_].reshape(-1, 1)
-            
-            abs_alpha_i = np.abs(svm.dual_coef_[0].reshape(-1, 1))
-            coeffs = abs_alpha_i * yi_hinge * K * (2 * gamma_val)
-            gradient = np.sum(coeffs * diffs, axis=0).reshape(1, -1)
-
-            decision_values = svm.decision_function(X_s_val)
-            L_xc = np.sum(np.maximum(0, 1 - y_s_val_hinge * decision_values))
-
-            xc_new = xc + step_size * gradient
-            X_poisoned[-1] = xc_new.flatten()
-            svm = train_svm_local(X_poisoned, y_poisoned)
-
-            if prev_loss is not None and abs(L_xc - prev_loss) < EPSILON: 
-                break
-            
-            prev_loss = L_xc
-            xc = xc_new.copy()
-            step_size *= 0.9
-
-        malicious_x_list.append(xc.flatten())
-        malicious_y_list.append(yc[0])
+    for bx, by in batch_results:
+        malicious_x_list.extend(bx)
+        malicious_y_list.extend(by)
 
     # --- 4. RECOMBINE ---
     malicious_x = np.vstack(malicious_x_list)
