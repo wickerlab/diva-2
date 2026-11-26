@@ -6,31 +6,25 @@ Ce document synthétise l'ensemble des actions techniques, expérimentales et r�
 
 ---
 
-## P0 — Bugs critiques & incohérences Code ↔ Papier découverts à l'audit
+## P0 — Bugs critiques (Code) à corriger avant de relancer les benchmarks
 
-Ces points affectent directement la validité scientifique et doivent être corrigés **avant** de relancer les benchmarks :
+Ces points affectent directement la validité du code expérimental et doivent être corrigés **avant** de relancer les benchmarks :
 
-- [ ] **Corriger la stratégie de remplacement dans `feature_collision`** ([svm_featurecollision.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/scripts/poisoner/svm_feature_collision/svm_featurecollision.py#L85-L88))
-  - *Constat* : `X_final = np.vstack([X, malicious_x])` **ajoute** les points empoisonnés au lieu de remplacer `n_poison` points propres, augmentant la taille $N$ du dataset contrairement à ce qu'affirme la Section V-A (*"strict replacement strategy... keeping N strictly constant"*). Cela fausse potentiellement la détection (notamment le `0.99` / `0.89` LOFO).
+- [x] **Corriger la stratégie de remplacement dans `feature_collision`** ([svm_featurecollision.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/scripts/poisoner/svm_feature_collision/svm_featurecollision.py#L85-L88))
+  - *Constat* : `X_final = np.vstack([X, malicious_x])` **ajoute** les points empoisonnés au lieu de remplacer `n_poison` points propres, augmentant la taille $N$ du dataset contrairement à la stratégie de remplacement stricte ($N$ constant). Cela fausse potentiellement la détection (notamment le `0.99` / `0.89` LOFO).
   - *Action* : Remplacer par un tirage sans remise + suppression des points remplacés (comme dans `art_svm` et `poissvm_svm`), régénérer les CSV `feature_collision` et resynchroniser `meta_db_universal.csv`.
-- [ ] **Corriger les bugs de `poc_subsample.py`** ([poc_subsample.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/poc_subsample.py#L37-L145))
+- [x] **Corriger les bugs de `poc_subsample.py`** ([poc_subsample.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/poc_subsample.py#L37-L145))
   - *Constats* :
     1. `feature_noise_svm` est inclus dans `VALID_METHODS` et évalué avec `true_label = 1` (poisoned) au lieu de `0` (clean).
-    2. Le script applique 4 attaques aléatoires à taux aléatoires (`0.05..0.30`) et agrège par **vote majoritaire** (`np.mean(chunk_predictions) > 0.50`), alors que le papier (Section VI-A) décrit un protocole à **20% sur PoisSVM et Random Label Flip** agrégé par **moyenne des probabilités**.
+    2. Le script applique 4 attaques aléatoires à taux aléatoires (`0.05..0.30`) et agrège par **vote majoritaire** (`np.mean(chunk_predictions) > 0.50`), alors que le protocole cible repose sur **20% sur PoisSVM et Random Label Flip** agrégé par **moyenne des probabilités**.
     3. `data/temp/evaluation_results.csv` ne contient actuellement que l'en-tête.
-  - *Action* : Exclure `feature_noise_svm` des attaques (ou le tester avec `true_label = 0`), aligner exactement la méthode d'agrégation (probabilité moyenne vs vote majoritaire, comparer les deux en ablation), exécuter le script et sauvegarder les résultats complets.
-- [ ] **Lever l'ambiguïté SLN (Stochastic Label Noise) vs Feature Noise** ([detector.ipynb](file:///home/gabriel/Polytechnique/3A/internship/diva-2/detector.ipynb), [svm_featurenoiseinjection_generate_metadb.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/scripts/poisoner/svm_featurenoiseinjection/svm_featurenoiseinjection_generate_metadb.py))
-  - *Constat* : L'Algorithme 1 et les Sections II-B / IV-D parlent de **Stochastic Label Noise (SLN)** mappé à $y=0$, en citant des articles sur le bruit de labels [36]–[38]. Or le code ne traite que `feature_noise_svm` (bruit gaussien sur $X$ à $\sigma = 0.05$, labellisé `clean`), tandis que `random_flip_svm` (qui *est* du SLN) est labellisé `Is_Poisoned = 1` !
-  - *Action* : Clarifier formellement la frontière entre *bruit naturel / stochastique* (faible bruit de features et/ou SLN calibré à faible taux) et *empoisonnement adversarial*, ou implémenter de vraies expériences d'ablation (voir section P1).
-- [ ] **Corriger le décompte des C-Measures (`72` vs `73`)**
-  - *Constat* : Le papier mentionne `73` C-Measures (Résumé R3, Section V-D), alors que [meta_db_universal.csv](file:///home/gabriel/Polytechnique/3A/internship/diva-2/meta_db_universal.csv) contient exactement **72** colonnes de features (`77` colonnes dont `5` métadonnées).
-  - *Action* : Vérifier la liste exacte des features `pymfe` (Table II vs colonnes CSV) et corriger le nombre dans le papier (ou ajouter la mesure manquante si une a été omise par erreur).
-- [ ] **Corriger l'alignement statistique Seed 42 vs 10-Seed dans le papier**
-  - *Constat* : Les chiffres `82%` d'accuracy, `0.902` d'AUC (Fig. 5) et `0.654` à 5% (Fig. 3) viennent uniquement du `run_idx = 0` (`Seed 42`), alors que la moyenne sur les 10 seeds de `results/detector_checkpoint.pkl` est `79.5% ± 2.2%` (accuracy), `0.889 ± 0.025` (AUC) et `58.7% ± 6.2%` (à 5%).
-  - *Action* : Calculer et rapporter systématiquement les courbes ROC, taux par contamination et accuracies globales en **moyenne ± écart-type sur les 10 seeds** dans `detector.ipynb`.
-- [ ] **Corriger la contradiction Section V-C ↔ Figure 6 (`cascade_cm_all_data.png`)**
-  - *Constat* : Le texte de la Section V-C annonce `Label Flip = 0.83`, `Family SVM = 0.75` et `Clean Label confondu avec clean = 0.28`, alors que la Figure 6 montre `Clean Label = 0.73` (`clean = 0.13`), `Family SVM = 0.65`, `Label Flip = 0.57` (`clean = 0.21`), `clean = 0.76`.
-  - *Action* : Mettre à jour le texte de la Section V-C (et vérifier si la matrice `multiclass_checkpoint.pkl` correspond bien au dernier run).
+  - *Action* : Exclure `feature_noise_svm` des attaques (ou le tester avec `true_label = 0`), aligner la méthode d'agrégation (probabilité moyenne vs vote majoritaire, comparer les deux en ablation), exécuter le script et sauvegarder les résultats complets.
+- [x] **Vérifier le décompte exact des C-Measures (`72`) dans le code**
+  - *Constat* : [meta_db_universal.csv](file:///home/gabriel/Polytechnique/3A/internship/diva-2/meta_db_universal.csv) contient exactement **72** colonnes de features (`77` colonnes dont `5` métadonnées).
+  - *Action* : Vérifier la liste exacte des features extraites par `pymfe==0.4.3` dans `scripts/cmeasures.py` par rapport aux colonnes du CSV.
+- [x] **Corriger l'alignement statistique Seed 42 vs 10-Seed dans `detector.ipynb`**
+  - *Constat* : Les figures `accuracy_all_train_per_method.png`, `standalone_roc_curve.png`, `accuracy_all_train_by_rate_avg.png` et `accuracy_vs_threshold_steps.png` n'utilisent que `all_test_preds[0]` (`Seed 42`), au lieu de la moyenne ± écart-type sur les 10 seeds de `results/detector_checkpoint.pkl`.
+  - *Action* : Calculer et tracer systématiquement les courbes ROC, taux par contamination, seuils et accuracies par méthode en **moyenne ± écart-type sur les 10 seeds** dans `detector.ipynb`, puis relancer les checkpoints (`detector_checkpoint.pkl`, `multiclass_checkpoint.pkl`) après correction de `feature_collision`.
 
 ---
 
@@ -108,6 +102,17 @@ Aucun papier ne peut être accepté sans comparaison quantitative. Créer un scr
 
 ## P3 — Réécriture du papier, présentation & reproductibilité *(R1 #1, R3 #5)*
 
+### Cohérence Code ↔ Papier (éléments rédactionnels déplacés de P0)
+- [ ] **Lever l'ambiguïté SLN (Stochastic Label Noise) vs Feature Noise dans le texte du papier** *(Algorithme 1, Sections II-B / IV-D)* :
+  - *Constat* : L'Algorithme 1 et les Sections II-B / IV-D mentionnent un **Stochastic Label Noise (SLN)** mappé à $y=0$ en citant des travaux sur le bruit de labels [36]–[38], alors que le contrôle implémenté dans le code est `feature_noise_svm` (bruit gaussien sur $X$ à $\sigma = 0.05$, labellisé `clean`) tandis que `random_flip_svm` est labellisé `Is_Poisoned = 1`.
+  - *Action* : Clarifier formellement dans le manuscrit la frontière entre *bruit naturel / stochastique* (faible bruit de features et/ou SLN calibré à faible taux issu des ablations P1 #4) et *empoisonnement adversarial*.
+- [ ] **Corriger le décompte des C-Measures (`73` → `72`) dans le papier** *(Résumé R3, Section V-D, Table II)* :
+  - Mettre à jour le décompte dans le texte et vérifier la Table II par rapport aux **72** colonnes effectives de [meta_db_universal.csv](file:///home/gabriel/Polytechnique/3A/internship/diva-2/meta_db_universal.csv).
+- [ ] **Aligner les statistiques du papier sur les 10 seeds (au lieu de Seed 42)** *(Fig. 3, Fig. 5, Section V)* :
+  - Remplacer les chiffres issus du seul `run_idx = 0` (`Seed 42`) par les valeurs **moyenne ± écart-type sur les 10 seeds** calculées dans `detector.ipynb`.
+- [ ] **Corriger la contradiction Section V-C ↔ Figure 6 (`cascade_cm_all_data.png`)** :
+  - Mettre à jour le texte de la Section V-C pour correspondre exactement aux valeurs de la matrice issue de `results/multiclass_checkpoint.pkl` (et ajouter un tableau récapitulatif `mean ± std`).
+
 ### Qualité rédactionnelle & cohérence
 - [ ] **Nuancer et calibrer les affirmations (*claims*)** *(R3 #4, R3 #5)* :
   - Remplacer *"fully model-agnostic / data-agnostic"* par des formulations rigoureuses précisant le périmètre réel (classification binaire, dépendance à `ResNet-18` pour les images, hypothèse de distribution couverte par la MetaDB).
@@ -118,7 +123,6 @@ Aucun papier ne peut être accepté sans comparaison quantitative. Créer un scr
   - Corriger `"two primary operational modalities"` (Section II-C) vs `"three operational modalities"` (Section V-B).
   - Introduire et commenter explicitement **Figure 1** et **Figure 5** dans les paragraphes adjacents avant leur apparition.
   - Mettre à jour la description des bornes OpenML en Section V-A (plafonds de troncature SVD/sous-échantillonnage jusqu'à `600-6000` × `100-1000`, pas bornes strictes).
-  - Corriger le texte de la Section V-C pour correspondre exactement aux valeurs de la Figure 6 et ajouter un tableau récapitulatif `mean ± std` (10 seeds).
 
 ### Figures & Qualité visuelle
 - [ ] **Régénérer Figure 2 en haute résolution (vectoriel PDF/SVG ou ≥ 300–600 DPI)** *(R1 #1)* :
