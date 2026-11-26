@@ -1,5 +1,6 @@
 import os
-import glob
+import argparse
+import concurrent.futures
 import numpy as np
 import pandas as pd
 import openml
@@ -11,6 +12,10 @@ import csv
 
 from pymfe.mfe import MFE
 from tabpfn import TabPFNClassifier
+
+# PyMFE 0.4.3 references np.asfarray, which was removed in NumPy 2.0.
+if not hasattr(np, "asfarray"):
+    np.asfarray = lambda a, dtype=float: np.asarray(a, dtype=dtype)
 
 # --- Tabular Poisoner Imports ---
 from scripts.poisoner.svm_poissvm.svm_poissvm_generate_metadb import PoisSVMPoisoner
@@ -31,6 +36,7 @@ MFE_GROUPS = ["complexity", "model-based", "landmarking"]
 BASE_FOLDER = "data/temp"
 CLEAN_DATA_DIR = os.path.join(BASE_FOLDER, "clean_data")
 CHUNK_SIZE = 3000
+DEFAULT_RATE = 0.20
 RESULTS_CSV = "data/temp/evaluation_results.csv"
 
 # Map string identifiers to their respective poisoner classes
@@ -39,15 +45,19 @@ POISONER_MAP = {
     "feature_noise_svm": FeatureNoisePoisoner,
     "random_flip_svm": RandomFlipPoisoner,
     "feature_collision": FeatureCollisionPoisoner,
-    "pois_svm": PoisSVMPoisoner,
+    "poissvm_svm": PoisSVMPoisoner,
 }
-VALID_METHODS = list(POISONER_MAP.keys())
+# Benign control perturbations (must always carry true_label = 0)
+BENIGN_METHODS = {"clean", "feature_noise_svm"}
+# Default Section VI-A evaluation attacks (at 20% rate)
+DEFAULT_ATTACK_METHODS = ["poissvm_svm", "random_flip_svm"]
+VALID_METHODS = [m for m in POISONER_MAP.keys() if m not in BENIGN_METHODS]
 
 # ==============================================================================
 # Pipeline Functions
 # ==============================================================================
-def get_top_20_large_datasets():
-    """Fetches the top 20 datasets from OpenML with between 20,000 and 50,000 instances."""
+def get_top_20_large_datasets(limit=20):
+    """Fetches candidate datasets from OpenML with between 20,000 and 50,000 instances."""
     logger.info("Querying OpenML for datasets with 20,000 < instances < 50,000...")
     
     datasets_df = openml.datasets.list_datasets(output_format="dataframe")
@@ -55,15 +65,19 @@ def get_top_20_large_datasets():
     large_datasets = datasets_df[(datasets_df["NumberOfInstances"] > 20000) & 
                                  (datasets_df["NumberOfNumericFeatures"] < 100) & 
                                  (datasets_df["NumberOfInstances"] < 50000) & 
-                                 (datasets_df["NumberOfNumericFeatures"] > 5)]
-    top_20 = large_datasets.head(20)
+                                 (datasets_df["NumberOfNumericFeatures"] > 5) &
+                                 (datasets_df["NumberOfClasses"] == 2)]
+    candidates = large_datasets.head(limit * 3)
     
-    logger.info(f"Identified {len(top_20)} target datasets.")
-    return top_20["did"].tolist()
+    logger.info(f"Identified {len(candidates)} candidate datasets (target: {limit}).")
+    return candidates["did"].tolist()
 
 def fetch_and_save_clean_dataset(did):
     """Fetches a specific OpenML dataset by ID, preprocesses it, and saves it."""
     os.makedirs(CLEAN_DATA_DIR, exist_ok=True)
+    clean_path = os.path.join(CLEAN_DATA_DIR, f"openml_did_{did}_clean.csv")
+    if os.path.exists(clean_path):
+        return clean_path
     
     try:
         dataset = openml.datasets.get_dataset(did, download_data=True)
@@ -79,11 +93,14 @@ def fetch_and_save_clean_dataset(did):
             
         y_binary = pd.factorize(y)[0]
         y_binary = np.where(y_binary == 0, 0, 1)
+        counts = np.bincount(y_binary)
+        if len(counts) < 2 or (counts.min() / len(y_binary)) < 0.02:
+            logger.warning(f"Dataset {did} has degenerate class balance ({counts.tolist()}). Skipping.")
+            return None
         
         df = pd.DataFrame(X_num.to_numpy(), columns=[f"feature_{i}" for i in range(X_num.shape[1])], dtype=np.float32)
         df["y"] = y_binary
         
-        clean_path = os.path.join(CLEAN_DATA_DIR, f"openml_did_{did}_clean.csv")
         df.to_csv(clean_path, index=False)
         return clean_path
         
@@ -91,7 +108,7 @@ def fetch_and_save_clean_dataset(did):
         logger.error(f"Failed to process dataset {did}: {e}")
         return None
 
-def apply_random_attack(clean_path, method, rate):
+def apply_attack(clean_path, method, rate):
     """Applies a specific poisoner at a specific rate to the dataset and returns the resulting file path."""
     poisoner_cls = POISONER_MAP[method]
     poisoner = poisoner_cls(base_folder=BASE_FOLDER)
@@ -101,10 +118,11 @@ def apply_random_attack(clean_path, method, rate):
 
 def extract_meta_features(X_chunk, y_chunk):
     """Extracts PyMFE features for a single chunk."""
-    print(f"Extracting for {len(X_chunk)} points of {len(X_chunk[0])} features.")
-    mfe = MFE(groups=MFE_GROUPS, random_state=42)
-    mfe.fit(X_chunk, y_chunk)
-    features, values = mfe.extract()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mfe = MFE(groups=MFE_GROUPS, random_state=42)
+        mfe.fit(X_chunk, y_chunk)
+        features, values = mfe.extract()
     return dict(zip(features, values))
 
 def chunk_dataset_df(df, chunk_size=CHUNK_SIZE):
@@ -123,13 +141,24 @@ def chunk_dataset_df(df, chunk_size=CHUNK_SIZE):
 # ==============================================================================
 # Execution and Accuracy Calculation
 # ==============================================================================
-def evaluate_strategy(chunks, clf):
-    """Runs the chunk extraction and votes on the dataset's poison status."""
+def _extract_chunk_features(chunk):
+    return extract_meta_features(chunk[0], chunk[1])
+
+def evaluate_strategy(chunks, clf, agg="mean_prob"):
+    """Runs chunk extraction and aggregates predictions via mean probability and majority vote."""
     if not chunks:
-        return [], None
+        return None
         
-    meta_records = [extract_meta_features(X, y) for X, y in chunks]
+    if len(chunks) > 1:
+        max_workers = min(len(chunks), max(1, (os.cpu_count() or 4) // 2), 8)
+        with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
+            meta_records = list(executor.map(_extract_chunk_features, chunks))
+    else:
+        meta_records = [_extract_chunk_features(chunks[0])]
     df_meta = pd.DataFrame(meta_records)
+
+    if hasattr(clf, "feature_names_in_"):
+        df_meta = df_meta.reindex(columns=clf.feature_names_in_, fill_value=0)
 
     df_meta = df_meta.fillna(0)
     df_meta = df_meta.replace([np.inf, -np.inf], 0)
@@ -139,47 +168,98 @@ def evaluate_strategy(chunks, clf):
     prob_poisoned = clf.predict_proba(df_meta)[:, 1]
     chunk_predictions = (prob_poisoned >= OPTIMAL_THRESHOLD).astype(int).tolist()
     
-    poison_vote_ratio = np.mean(chunk_predictions)
-    predicted_label = 1 if poison_vote_ratio > 0.50 else 0
+    mean_prob = float(np.mean(prob_poisoned))
+    vote_ratio = float(np.mean(chunk_predictions))
+    pred_mean_prob = int(mean_prob >= OPTIMAL_THRESHOLD)
+    pred_majority_vote = int(vote_ratio > 0.50)
+    predicted_label = pred_mean_prob if agg == "mean_prob" else pred_majority_vote
     
-    return chunk_predictions, predicted_label
+    return {
+        "chunk_probs": [round(float(p), 4) for p in prob_poisoned],
+        "chunk_predictions": chunk_predictions,
+        "mean_prob": mean_prob,
+        "vote_ratio": vote_ratio,
+        "pred_mean_prob": pred_mean_prob,
+        "pred_majority_vote": pred_majority_vote,
+        "predicted_label": predicted_label,
+    }
 
-def log_result_to_csv(filepath, rate, attack_type, num_points, chunk_preds, pred_label, true_label):
+def log_result_to_csv(filepath, rate, attack_type, num_points, eval_res, true_label, results_csv):
     """Appends a single evaluation result directly to the CSV."""
-    is_correct = int(pred_label == true_label)
-    row = [filepath, rate, attack_type, num_points, str(chunk_preds), pred_label, true_label, is_correct]
-    with open(RESULTS_CSV, 'a', newline='') as f:
+    is_correct = int(eval_res["predicted_label"] == true_label)
+    is_correct_mean = int(eval_res["pred_mean_prob"] == true_label)
+    is_correct_vote = int(eval_res["pred_majority_vote"] == true_label)
+    row = [
+        filepath,
+        rate,
+        attack_type,
+        num_points,
+        str(eval_res["chunk_probs"]),
+        str(eval_res["chunk_predictions"]),
+        round(eval_res["mean_prob"], 6),
+        round(eval_res["vote_ratio"], 6),
+        eval_res["pred_mean_prob"],
+        eval_res["pred_majority_vote"],
+        eval_res["predicted_label"],
+        true_label,
+        is_correct,
+        is_correct_mean,
+        is_correct_vote,
+    ]
+    with open(results_csv, 'a', newline='') as f:
         writer = csv.writer(f)
         writer.writerow(row)
-    return is_correct
+    return is_correct, is_correct_mean, is_correct_vote
 
 def main():
+    parser = argparse.ArgumentParser(description="Subsampling PoC Detector for Large Datasets (>20k rows)")
+    parser.add_argument("--rate", type=float, default=DEFAULT_RATE, help="Poisoning rate to evaluate (default: 0.20)")
+    parser.add_argument("--methods", nargs="+", default=DEFAULT_ATTACK_METHODS, choices=list(POISONER_MAP.keys()),
+                        help="Perturbation methods to evaluate (default: poissvm_svm random_flip_svm)")
+    parser.add_argument("--include_feature_noise", action="store_true",
+                        help="Also evaluate feature_noise_svm as a benign control (true_label=0)")
+    parser.add_argument("--chunk_size", type=int, default=CHUNK_SIZE, help="Rows per subsample chunk (default: 3000)")
+    parser.add_argument("--agg", choices=["mean_prob", "majority_vote"], default="mean_prob",
+                        help="Primary aggregation method (default: mean_prob, aligned with Section VI-A)")
+    parser.add_argument("--max_datasets", type=int, default=20, help="Target number of datasets (default: 20)")
+    parser.add_argument("--results_csv", type=str, default=RESULTS_CSV, help="Output CSV path")
+    args = parser.parse_args()
+
     if not os.path.exists(MODEL_PATH):
         logger.error(f"Model missing at {MODEL_PATH}.")
         return
 
-    # Prepare combinations for random attacks
-    advx_range = np.round(np.arange(0.05, 0.31, 0.05), 2)
-    all_possible_attacks = [(m, r) for m in VALID_METHODS for r in advx_range]
+    methods_to_run = list(args.methods)
+    if args.include_feature_noise and "feature_noise_svm" not in methods_to_run:
+        methods_to_run.append("feature_noise_svm")
 
-    # Initialize CSV header
-    with open(RESULTS_CSV, 'w', newline='') as f:
+    os.makedirs(os.path.dirname(args.results_csv), exist_ok=True)
+    with open(args.results_csv, 'w', newline='') as f:
         writer = csv.writer(f)
-        writer.writerow(["path", "rate", "attack_type", "num_points", "chunk_predictions", "prediction_result", "true_label", "is_correct"])
+        writer.writerow([
+            "path", "rate", "attack_type", "num_points",
+            "chunk_probs", "chunk_predictions", "mean_prob", "vote_ratio",
+            "pred_mean_prob", "pred_majority_vote", "prediction_result",
+            "true_label", "is_correct", "is_correct_mean_prob", "is_correct_majority_vote"
+        ])
 
     clf = joblib.load(MODEL_PATH)
-    target_dids = get_top_20_large_datasets()
+    candidate_dids = get_top_20_large_datasets(limit=args.max_datasets)
     
-    correct_predictions = 0
+    correct_primary = 0
+    correct_mean = 0
+    correct_vote = 0
     total_evaluations = 0
+    processed_datasets = 0
+    per_method_stats = {}
 
-    # Ensure repeatability for random sampling
     np.random.seed(42)
     random.seed(42)
 
-    for i, did in enumerate(target_dids):
-        logger.info(f"\n--- Processing Dataset {i+1}/20 (DID: {did}) ---")
-        
+    for did in candidate_dids:
+        if processed_datasets >= args.max_datasets:
+            break
+
         # 1. Fetch Clean Data
         clean_file_path = fetch_and_save_clean_dataset(did)
         if not clean_file_path:
@@ -187,47 +267,68 @@ def main():
             
         df_clean = pd.read_csv(clean_file_path)
         num_points = len(df_clean)
+        clean_chunks = chunk_dataset_df(df_clean, chunk_size=args.chunk_size)
+        if not clean_chunks:
+            logger.warning(f"Dataset {did} has fewer than {args.chunk_size} rows ({num_points}). Skipping.")
+            continue
+
+        processed_datasets += 1
+        logger.info(f"\n--- Processing Dataset {processed_datasets}/{args.max_datasets} (DID: {did}, N={num_points}) ---")
         
         # 2. Evaluate Clean Set (True Label = 0)
         logger.info(f"Evaluating Clean Dataset (DID {did})...")
-        clean_chunks = chunk_dataset_df(df_clean)
-        chunk_preds, pred_label = evaluate_strategy(clean_chunks, clf)
-        
-        if pred_label is not None:
-            is_correct = log_result_to_csv(clean_file_path, 0.0, "clean", num_points, chunk_preds, pred_label, 0)
-            correct_predictions += is_correct
+        eval_res = evaluate_strategy(clean_chunks, clf, agg=args.agg)
+        if eval_res is not None:
+            c_pri, c_m, c_v = log_result_to_csv(clean_file_path, 0.0, "clean", num_points, eval_res, 0, args.results_csv)
+            correct_primary += c_pri
+            correct_mean += c_m
+            correct_vote += c_v
             total_evaluations += 1
+            st = per_method_stats.setdefault("clean", [0, 0, 0])
+            st[0] += c_m; st[1] += c_v; st[2] += 1
 
-        # 3. Apply 4 Random Attacks
-        chosen_attacks = random.sample(all_possible_attacks, 4)
-        for method, rate in chosen_attacks:
+        # 3. Apply Selected Methods at Configured Rate
+        for method in methods_to_run:
+            true_label = 0 if method in BENIGN_METHODS else 1
             try:
-                poisoned_file_path = apply_random_attack(clean_file_path, method, rate)
+                poisoned_file_path = apply_attack(clean_file_path, method, args.rate)
             except Exception as e:
-                logger.error(f"Poisoning failed for DID {did} ({method} @ {rate}): {e}")
+                logger.error(f"Perturbation failed for DID {did} ({method} @ {args.rate}): {e}")
+                continue
+
+            if not poisoned_file_path or not os.path.exists(poisoned_file_path):
+                logger.warning(f"Missing output file for DID {did} ({method} @ {args.rate}). Skipping.")
                 continue
             
-            # Evaluate Poisoned Set (True Label = 1)
-            logger.info(f"Evaluating Poisoned Dataset: {method} @ {rate} (DID {did})...")
+            logger.info(f"Evaluating {method} @ {args.rate:.2f} (true_label={true_label}, DID {did})...")
             df_poisoned = pd.read_csv(poisoned_file_path)
-            poisoned_chunks = chunk_dataset_df(df_poisoned)
+            poisoned_chunks = chunk_dataset_df(df_poisoned, chunk_size=args.chunk_size)
+            eval_res = evaluate_strategy(poisoned_chunks, clf, agg=args.agg)
             
-            chunk_preds, pred_label = evaluate_strategy(poisoned_chunks, clf)
-            
-            if pred_label is not None:
-                is_correct = log_result_to_csv(poisoned_file_path, rate, method, num_points, chunk_preds, pred_label, 1)
-                correct_predictions += is_correct
+            if eval_res is not None:
+                c_pri, c_m, c_v = log_result_to_csv(
+                    poisoned_file_path, args.rate, method, len(df_poisoned), eval_res, true_label, args.results_csv
+                )
+                correct_primary += c_pri
+                correct_mean += c_m
+                correct_vote += c_v
                 total_evaluations += 1
+                st = per_method_stats.setdefault(method, [0, 0, 0])
+                st[0] += c_m; st[1] += c_v; st[2] += 1
 
-    # Print Final Accuracy
+    # Print Final Accuracy & Ablation Comparison
     if total_evaluations > 0:
-        accuracy = correct_predictions / total_evaluations
         logger.info("\n========================================")
-        logger.info(f"EVALUATION COMPLETE")
-        logger.info(f"Results saved to                : {RESULTS_CSV}")
-        logger.info(f"Total Datasets Evaluated        : {total_evaluations}")
-        logger.info(f"Correct Classifications         : {correct_predictions}")
-        logger.info(f"Overall Accuracy                : {accuracy:.2%}")
+        logger.info("EVALUATION COMPLETE")
+        logger.info(f"Results saved to                 : {args.results_csv}")
+        logger.info(f"Datasets Processed               : {processed_datasets}")
+        logger.info(f"Total Evaluations                : {total_evaluations}")
+        logger.info(f"Primary Accuracy ({args.agg})     : {correct_primary / total_evaluations:.2%} ({correct_primary}/{total_evaluations})")
+        logger.info(f"Mean-Prob Accuracy               : {correct_mean / total_evaluations:.2%} ({correct_mean}/{total_evaluations})")
+        logger.info(f"Majority-Vote Accuracy           : {correct_vote / total_evaluations:.2%} ({correct_vote}/{total_evaluations})")
+        logger.info("--- Per-Method Breakdown (Mean-Prob vs Majority-Vote) ---")
+        for m, (cm, cv, tot) in sorted(per_method_stats.items()):
+            logger.info(f"  {m:20s}: mean_prob={cm/tot:.2%} ({cm}/{tot}) | majority_vote={cv/tot:.2%} ({cv}/{tot})")
         logger.info("========================================")
     else:
         logger.error("No evaluations were completed successfully.")
