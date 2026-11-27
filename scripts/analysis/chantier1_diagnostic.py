@@ -23,24 +23,13 @@ from sklearn.preprocessing import StandardScaler
 
 warnings.filterwarnings("ignore")
 
+from scripts.benchmark_utils import FAMILY_MAPPING as _BASE_FAMILY_MAPPING
+
 FIG_DIR = "analysis/figures"
 os.makedirs(FIG_DIR, exist_ok=True)
 os.makedirs("analysis", exist_ok=True)
 
-FAMILY_MAPPING = {
-    "art_svm": "Family_SVM",
-    "poissvm_svm": "Family_SVM",
-    "badnets": "Clean_Label",
-    "learning_to_confuse": "Clean_Label",
-    "metapoison": "Clean_Label",
-    "poison_frogs": "Clean_Label",
-    "witches_brew": "Clean_Label",
-    "feature_collision": "Clean_Label",
-    "alfa_svm": "Label_Flip",
-    "random_flip_svm": "Label_Flip",
-    "clean": "clean",
-    "feature_noise_svm": "clean",
-}
+FAMILY_MAPPING = {**_BASE_FAMILY_MAPPING, "feature_noise_svm": "clean"}
 
 DISPLAY_NAMES = {
     "alfa_svm": "ALFA SVM",

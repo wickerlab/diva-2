@@ -12,10 +12,13 @@ OOD_THRESHOLD = 0.60
 TARGET_CLEAN_RETENTION = 0.80
 TARGET_KNOWN_RETENTION = 0.85
 
+# Macro-family taxonomy:
+# - Family_SVM: Tabular decision-boundary perturbations (art_svm, poissvm_svm)
+# - Clean_Label: Strictly label-preserving attacks (0% label flips: 4 vision + tabular feature_collision)
+# - Label_Flip: Dirty-label / label-flipping attacks across Tabular & Vision (alfa_svm, random_flip_svm, badnets)
 FAMILY_MAPPING = {
     "art_svm": "Family_SVM",
     "poissvm_svm": "Family_SVM",
-    "badnets": "Clean_Label",
     "learning_to_confuse": "Clean_Label",
     "metapoison": "Clean_Label",
     "poison_frogs": "Clean_Label",
@@ -23,7 +26,14 @@ FAMILY_MAPPING = {
     "feature_collision": "Clean_Label",
     "alfa_svm": "Label_Flip",
     "random_flip_svm": "Label_Flip",
+    "badnets": "Label_Flip",
     "clean": "clean",
+}
+
+MODALITY_SCOPE = {
+    "Family_SVM": "Tabular only (OpenML + Synthetic)",
+    "Clean_Label": "Vision (ResNet-18 embeddings: learning_to_confuse, metapoison, poison_frogs, witches_brew) + Tabular (feature_collision)",
+    "Label_Flip": "Cross-modal Tabular & Vision (alfa_svm, random_flip_svm) + Vision dirty-label backdoor (badnets)",
 }
 
 COMPLEXITY_COLS = [
