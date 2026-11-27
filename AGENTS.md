@@ -157,13 +157,13 @@ DIVA-2 organizes 11 adversarial attacks and 1 benign control into 3 macro-famili
 | :--- | :--- | :--- | :--- |
 | `art_svm` | `Family_SVM` | Tabular | Adversarial Robustness Toolbox heuristic SVM poisoning |
 | `poissvm_svm` | `Family_SVM` | Tabular | Optimization-based SVM decision boundary perturbation |
-| `badnets` | `Clean_Label` | Vision Embeddings | Trigger pattern insertion into feature vectors |
+| `badnets` | `Label_Flip` *(Dirty-Label Backdoor)* | Vision Embeddings | Trigger pattern insertion with label flip |
 | `bullseye_polytope` | `Clean_Label` | Vision Embeddings | Convex polytope encirclement in latent feature space |
 | `learning_to_confuse` | `Clean_Label` | Vision Embeddings | Autoencoder latent confusion injection |
-| `metapoison` | `Clean_Label` | Vision Embeddings | Bilevel gradient optimization clean-label attack |
+| `metapoison` | `Clean_Label` | Vision Embeddings | Unrolled multi-step bilevel optimization clean-label attack |
 | `poison_frogs` | `Clean_Label` | Vision Embeddings | Feature collision against target instance |
 | `witches_brew` | `Clean_Label` | Vision Embeddings | Gradient matching clean-label poisoning |
-| `feature_collision` | `Clean_Label` | Tabular / Vision | Induces intermediate representation collision |
+| `feature_collision` | `Clean_Label` | Tabular | Induces intermediate representation collision |
 | `alfa_svm` | `Label_Flip` | Tabular / Vision | Adversarial optimization of label flipping |
 | `random_flip_svm` | `Label_Flip` | Tabular / Vision | Random uniform label noise injection |
 | `feature_noise_svm` | `clean` *(Control)* | Tabular / Vision | Gaussian noise added to features without flipping labels |
