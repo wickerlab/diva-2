@@ -28,29 +28,64 @@ Ces points affectent directement la validité du code expérimental et doivent �
 
 ---
 
+## P0-bis — Aberrations & fuites critiques détectées lors de l'audit (Chantiers 1–2)
+
+> Ces défauts majeurs ont été mis en évidence lors des Chantiers 1–2 (voir [analysis/chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md) et [analysis/chantier_2_baselines.md](file:///home/gabri/internship/diva-2/analysis/chantier_2_baselines.md)). Ils doivent être résolus avant toute ré-exécution finale des benchmarks et soumission du papier.
+
+### Fuites de données & protocole (Critique)
+- [x] **Corriger la fuite massive de `extract_base_dataset_name` (`38.69% ± 5.96%` du test fuité sur 10 seeds)**
+  - *Fichiers concernés* : [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb#L150-L155), [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb#L113-L118), [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py#L69-L73), [scripts/analysis/chantier1_diagnostic.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier1_diagnostic.py#L61-L65).
+  - *Constat* : `extract_base_dataset_name` ne coupe que sur `_vs_` (Vision `hf_*`). Sur les datasets tabulaires (`OpenML` + `Synthetic`), `random_flip_svm` et `feature_noise_svm` conservent les suffixes `_randomlabelflip_svm` et `_featurenoiseinjection_svm` dans `Data` de [meta_db_universal.csv](file:///home/gabri/internship/diva-2/meta_db_universal.csv) (`feature_noise_svm` : seulement `61/298` groupes partagés avec `clean` ; `random_flip_svm` : `57/342`). En `GroupShuffleSplit`, `59/96` contrôles `feature_noise_svm` et `62/100` `random_flip_svm` (Seed 42) fuient entre train et test.
+  - *Action* : Normaliser `extract_base_dataset_name` en retirant d'abord les suffixes `_randomlabelflip_svm`, `_featurenoiseinjection_svm` et `_clean` avant de couper `_vs_`, puis vérifier l'invariant `overlap_with_clean_BG == total_BG` pour toutes les méthodes (`0` fuite sur les 10 seeds + assertion ajoutée dans `prepare_benchmark_data`).
+- [x] **Corriger la fuite Zero-Day dans Stage 1 de `multiclass.ipynb` (+ passer à 10 seeds)**
+  - *Fichier concerné* : [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb#L251) et [multiclass.ipynb#L476](file:///home/gabri/internship/diva-2/multiclass.ipynb#L476).
+  - *Constat* : Dans la boucle *Zero-Day Generalization & OOD* (`holdout in poisoners`), `clf_multi` (Stage 2) exclut bien `holdout`, mais Stage 1 utilise [binary_detector.joblib](file:///home/gabri/internship/diva-2/data/binary_detector.joblib) entraîné sur **toutes** les données (y compris `holdout`, sauvegardé à `holdout == "None"` dans [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb#L498-L501)). De plus, l'évaluation multiclasse n'utilise que `seed = 42`.
+  - *Action* : Utiliser le détecteur binaire LOAO correspondant à `holdout` (entraîné sans `holdout`, via `get_stage1_probs` sur `results/detector_checkpoint.pkl` ou fallback `TabPFNClassifier` sans `holdout`) pour la porte Stage 1 de chaque itération Zero-Day, et étendre l'évaluation multiclasse sur les 10 seeds (`42..51`).
+- [x] **Calibrer les seuils (`0.76` et `0.60`) via une boucle de validation imbriquée (sans fuite sur `test_df`)**
+  - *Fichiers concernés* : [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb#L473), [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb#L181-L182).
+  - *Action* : Calibrer $\tau_{\text{bin}}$ (`0.8003 ± 0.0083`, cible `80%` Clean Retention sur validation interne) et $\tau_{\text{OOD}}$ (`~0.62–0.64`, cible `85%` Known-Family Retention sur validation interne) par `GroupKFold(5)` sur `train_df_full` à chaque seed sans toucher `test_df`.
+
+### Qualité des attaques, taxonomie & caches corrompus
+- [ ] **Réparer `MetaPoison` dégénéré (`148/249 = 59.4%` identiques au `clean`)**
+  - *Fichiers concernés* : [scripts/poisoner/metapoison/utils/bilevel_optimization.py](file:///home/gabri/internship/diva-2/scripts/poisoner/metapoison/utils/bilevel_optimization.py#L52), [scripts/poisoner/metapoison/metapoison_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/metapoison/metapoison_generate_metadb.py).
+  - *Constat* : La pénalité `0.1 * torch.norm(delta)` avec unrolling à 1 pas écrase la perturbation : `148/249` lignes de `meta_db_universal.csv` ont exactement les mêmes C-Measures que `clean` (`median L2 shift = 0.00`), `34/60` CSV vérifiés sur disque sont identiques au `clean`, et le drop d'accuracy aval mesuré est `0.00%` (faux positifs de labellisation `Is_Poisoned=1` dans la MetaDB).
+  - *Action* : Ajuster/supprimer la sur-pénalisation L2 (ou passer à un unrolling multi-step + borne $L_\infty$ comme Witches' Brew), vérifier un `Acc Drop` / `ASR` non nul, puis régénérer les CSV `metapoison` et resynchroniser `meta_db_universal.csv`.
+- [ ] **Reconstruire ou déprécier `data/acc_drop_cache.json` (corrompu/obsolète)**
+  - *Fichier concerné* : [data/acc_drop_cache.json](file:///home/gabri/internship/diva-2/data/acc_drop_cache.json).
+  - *Constat* : Rapporte `31.74%` de drop moyen sur les `148` fichiers `metapoison` identiques au `clean`, et `0.00%` sur les `354` `feature_collision` et sur `100%` des `random_flip_svm` tabulaires (`64.4%` de zéros).
+  - *Action* : Recalculer proprement les drops d'accuracy (et ASR) sur split `train/clean_test` sans fuite pour toute la MetaDB via un script dédié, ou ne plus référencer `acc_drop_cache.json`.
+- [ ] **Résoudre l'incohérence taxonomique de `BadNets` et le biais Modalité ↔ Famille**
+  - *Fichiers concernés* : [scripts/poisoner/badnets/badnet_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/badnets/badnet_generate_metadb.py#L13-L93), [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb#L102), [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb#L221), [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py#L14).
+  - *Constat* : `BadNetsPoisoner` implémente un backdoor *dirty-label* (`Mean_Y_Flip_Frac = 0.1688`), mais est mappé à `Clean_Label`. Par ailleurs, `Clean_Label` (5 attaques 100% Vision + `feature_collision` 100% Tabulaire) vs `Family_SVM` (100% Tabulaire) crée un biais modal fort (`feature_collision` redirigé à `72.8%` vers `Family_SVM` et `0%` en `Clean_Label` ; LOFO Vision `0.096–0.211`).
+  - *Action* : Soit implémenter un `BadNets` *clean-label* (ou le reclasser en `Backdoor_DirtyLabel` / `Label_Flip` selon la taxonomie retenue), et documenter explicitement le périmètre modal (ou ajouter des variantes tabulaires/vision équilibrées).
+- [ ] **Corriger le taux divisé par 2 dans `poison_frogs` et le bug `torch.cat` dans `bullseye_polytope`**
+  - *Fichiers concernés* : [scripts/poisoner/poison_frogs/poison_frogs_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/poison_frogs/poison_frogs_generate_metadb.py#L44) (`rate/2` divise par 2 le taux nominal), [scripts/poisoner/bullseye_polytope/bullseye_polytope_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/bullseye_polytope/bullseye_polytope_generate_metadb.py#L78-L79) (`torch.cat([X_images, poisoned_images])` augmente $N$ au lieu de remplacer), [scripts/poisoner/svm_art/svm_art_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_art/svm_art_generate_metadb.py#L29-L58) (surrogate capé à 50 pts / 5 iters, drop `3.0%–5.9%`).
+- [ ] **Re-générer tous les checkpoints après correction des fuites (`P0-bis`)**
+  - *Fichiers concernés* : [results/detector_checkpoint.pkl](file:///home/gabri/internship/diva-2/results/detector_checkpoint.pkl), [results/multiclass_checkpoint.pkl](file:///home/gabri/internship/diva-2/results/multiclass_checkpoint.pkl), [results/baselines_checkpoint.pkl](file:///home/gabri/internship/diva-2/results/baselines_checkpoint.pkl) via [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb), [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb) et [scripts/eval_baselines.py](file:///home/gabri/internship/diva-2/scripts/eval_baselines.py).
+
+---
+
 ## P1 — Nouvelles expériences indispensables (Critiques majeures R1, R2, R3)
 
 ### 1. Benchmarks de Baselines & Études d'Ablation *(R1 #2, R2 #1, R3 #2)*
-Aucun papier ne peut être accepté sans comparaison quantitative. Créer un script/notebook dédié (ex. `baselines.ipynb` ou `scripts/eval_baselines.py`) évalué sur les **mêmes 10 splits `GroupShuffleSplit`** :
-- [ ] **Baseline A — Statistiques simples de dataset + TabPFN** *(suggestion explicite R2 & R3)* :
-  - Extraire des features statistiques basiques par dataset (moyenne, variance/std, skewness, kurtosis, ratio de classes, nombre de features/instances, norme moyenne de corrélation/covariance) et entraîner le même `TabPFNClassifier` (avec le même protocole 10-seed, LOAO, LOFO).
-- [ ] **Baseline B — Classifieurs alternatifs sur les 72 C-Measures** *(R1)* :
-  - Comparer TabPFN à `XGBoost`, `CatBoost` / `LightGBM`, `RandomForest`, `MLP` et `LogisticRegression` sur exactement les mêmes 72 C-Measures (en temps d'inférence/entraînement et en AUC/Accuracy).
-- [ ] **Baseline C — Détection d'anomalies non supervisée (Zero-Poison Training)** *(R1, R3)* :
-  - Entraîner `IsolationForest`, `OneClassSVM` et `LocalOutlierFactor` (ou Mahalanobis distance) **uniquement sur les C-Measures des datasets propres** pour tester si une approche purement one-class / OOD suffit sans générer d'attaques.
-- [ ] **Baseline D — Comparaison avec l'ancien DIVA (Clean-Accuracy Gap)** *(R3)* :
-  - Sur les cas où un jeu de test propre est disponible (en s'appuyant sur `clean_test/` et `data/acc_drop_cache.json`), comparer DIVA-X à la régression DIVA v1 (Ridge / SVR prédisant l'accuracy propre vs empirique) afin de démontrer le gain de la classification directe.
-- [ ] **Baseline E — Méthode avec référence propre (Upper-bound favorable)** *(R3)* :
-  - Comparer DIVA-X à une méthode nécessitant un sous-ensemble propre (ex. MMD / Wasserstein / k-NN distance ou Meta-Sift simplifié) sur un sous-ensemble représentatif pour situer le compromis *clean-agnostic vs oracle*.
-- [ ] **Ablation sur les groupes de C-Measures** *(R1)* :
-  - Tester séparément et par paires : `Complexity` seul vs `Model-Based` seul vs `Landmarking` seul vs `All (72)` pour identifier les familles de métriques réellement discriminantes (avec feature importance / SHAP sur les classifieurs ou TabPFN).
+Aucun papier ne peut être accepté sans comparaison quantitative. Créer un script/notebook dédié (`scripts/eval_baselines.py`) évalué sur les **mêmes 10 splits `GroupShuffleSplit`** *(implémenté et documenté dans [analysis/chantier_2_baselines.md](file:///home/gabri/internship/diva-2/analysis/chantier_2_baselines.md) ; à relancer après correction P0-bis)* :
+- [x] **Baseline A — Statistiques simples de dataset + TabPFN** *(suggestion explicite R2 & R3)* :
+  - Extraire des features statistiques basiques par dataset (`25` features dans [results/simple_stats_cache.csv](file:///home/gabri/internship/diva-2/results/simple_stats_cache.csv) via [scripts/analysis/extract_simple_stats.py](file:///home/gabri/internship/diva-2/scripts/analysis/extract_simple_stats.py)) et entraîner `TabPFNClassifier` (`0.780` AUC vs `0.889` DIVA-X ; `0.243` LOAO vs `0.643`).
+- [x] **Baseline B — Classifieurs alternatifs sur les 72 C-Measures** *(R1)* :
+  - Comparer TabPFN (`0.889` AUC) à `HistGradientBoosting` (`0.867`), `LightGBM` (`0.865`), `RandomForest` (`0.862`), `MLP` (`0.840`) et `LogisticRegression` (`0.793`) en AUC, temps fit/inférence et à rétention propre calibrée (~80% dans [analysis/chantier2_baseline_b_calibrated.csv](file:///home/gabri/internship/diva-2/analysis/chantier2_baseline_b_calibrated.csv)).
+- [x] **Baseline C — Détection d'anomalies non supervisée (Zero-Poison Training)** *(R1, R3)* :
+  - Entraîner `IsolationForest` (`0.584` AUC), `OneClassSVM` (`0.601`), `LocalOutlierFactor` (`0.646`) et `Mahalanobis` Ledoit-Wolf (`0.610`) **uniquement sur les C-Measures des datasets propres**.
+- [x] **Baseline D — Comparaison avec l'ancien DIVA (Clean-Accuracy Gap)** *(R3)* :
+  - Évalué sur `174` datasets test sans dépendre du cache corrompu (`Ridge` / `SVR` sur C-Measures propres vs accuracy empirique RBF-SVM) : `AUC = 0.369–0.440` contre `0.863` pour DIVA-X.
+- [x] **Baseline E — Méthode avec référence propre (Upper-bound favorable)** *(R3)* :
+  - Comparé DIVA-X (`0.863` AUC) à un sous-ensemble propre de référence `30%` via `1-NN`, `Wasserstein`, `MMD²` et `JointMMD_Z` calibré par permutations (`0.669` AUC).
+- [x] **Ablation sur les groupes de C-Measures** *(R1)* :
+  - Évalué séparément et par paires (`Complexity` `0.872` > `Landmarking` `0.828` > `Model-Based` `0.801` vs `All-72` `0.889`) + importance par permutation sur 10 seeds (`l3.mean`, `nodes_per_inst`, `linear_discr.sd`, `one_nn.mean/sd`, `naive_bayes.sd`).
 
 ### 2. Validation de l'efficacité réelle des attaques & Attaques exactes non-approximées *(R2 #2, R3 #1)*
-- [ ] **Audit & Publication de l'efficacité des attaques (`acc_drop_cache.json` + ASR)** :
-  - *Constat* : D'après `data/acc_drop_cache.json`, `art_svm` n'induit que `2.5%` de baisse moyenne d'accuracy (`0.4%` médiane) et `poissvm_svm` `3.4%` (`1.3%` médiane), contre `27-31%` pour les attaques image.
-  - Mesurer et rapporter pour **chaque attaque et chaque taux** (`5%..30%`) :
-    - la dégradation réelle d'accuracy sur un modèle aval (SVM, MLP, ResNet-18),
-    - l'**Attack Success Rate (ASR)** pour les attaques ciblées / backdoors (`BadNets`, `Poison Frogs`, `Feature Collision`, `MetaPoison`, `Witches' Brew`) — car le drop d'accuracy global ne reflète pas une attaque ciblée !
+- [x] **Audit & Publication de l'efficacité des attaques (`acc_drop_cache.json` + ASR)** *(réalisé dans [scripts/analysis/chantier1_attack_effectiveness.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier1_attack_effectiveness.py) et [analysis/chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md))* :
+  - Audit complet de `data/acc_drop_cache.json` (anomalies détectées) et mesure en direct sur split propre (`LinSVM`, `RBF_SVM`, `MLP`) + **ASR** ciblé/backdoor (`Feature Collision` : `44%–95%` ASR ; `BadNets` : `43%–72%` ASR).
+  - *(À compléter au Chantier 3 : ASR pour `Poison Frogs`, `MetaPoison` réparé, `Witches' Brew`.)*
 - [ ] **Validation sur attaques exactes (non-approximées)** *(R2 #2, R3 #1)* :
   - Sélectionner un sous-ensemble de ~20 à 50 datasets (tabulaires + vision) et générer des attaques **sans raccourcis d'approximation** :
     - `ART SVM` / `PoisSVM` complets (sur tout le dataset d'entraînement sans cap à 50/200 points, avec gradient analytique ou `svm_biggio` exact),
@@ -74,10 +109,10 @@ Aucun papier ne peut être accepté sans comparaison quantitative. Créer un scr
   - Expliquer clairement la distinction conceptuelle entre *bruit aléatoire uniforme* et *label flipping adversarial ciblé* (`ALFA`), notamment pourquoi `random_flip_svm` à fort taux reste proche du SLN et comment le détecteur réagit selon le taux.
 
 ### 5. Analyse approfondie des résultats Zero-Day / OOD & Explicabilité *(R2 #3, R3 #4)*
-- [ ] **Comprendre et expliquer les échecs Zero-Day** :
-  - Investiguer pourquoi `ALFA SVM` chute à `0.52` en LOAO et `28.95%` en multiclasse (R2 pose explicitement la question : *"what unique topological trace does ALFA SVM leave..."*).
-  - Investiguer `Feature Collision` (`0.00%` intra-famille après correction du bug d'append `vstack` !) et l'échec LOFO sur `BadNets` (`0.21`), `Poison Frogs` (`0.16`), `MetaPoison` (`0.10`), `Witches' Brew` (`0.09`).
-  - Visualiser l'espace des C-Measures (PCA / UMAP / t-SNE par famille et par attaque) pour appuyer scientifiquement l'analyse.
+- [x] **Comprendre et expliquer les échecs Zero-Day** *(réalisé dans [scripts/analysis/chantier1_diagnostic.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier1_diagnostic.py) et [analysis/chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md))* :
+  - `ALFA SVM` (`0.52` LOAO, `26.3%` multiclasse) : flips près de l'hyperplan SVM (`L2 = 4.64` tabulaire) sans explosion de `leaves_homo`, contre `random_flip_svm` (`leaves_homo.sd +11.80`, `L2 = 19.21`).
+  - `Feature Collision` (`0.00%` intra-famille, `72.8%` vers `Family_SVM`) : seule attaque tabulaire de `Clean_Label` et profil de shifts isomorphe à `Family_SVM` ; LOFO Vision (`0.096–0.211`) causé par la séparation géométrique des îlots `Vision`/`OpenML`/`Synthetic`.
+  - Visualisations PCA / t-SNE / heatmap des shifts sauvegardées dans [analysis/figures/](file:///home/gabri/internship/diva-2/analysis/figures).
 - [ ] **Tester l'effet du choix d'encodeur vision (`ResNet-18`)** *(R3 #5)* :
   - Evaluer la transférabilité cross-backbone (ex. extraire les embeddings avec `ViT`, `CLIP` ou `ResNet-50` au lieu de `ResNet-18` sur un sous-ensemble) pour justifier ou nuancer la dépendance à `ResNet-18`.
 
@@ -85,18 +120,21 @@ Aucun papier ne peut être accepté sans comparaison quantitative. Créer un scr
 
 ## P2 — Améliorations techniques & hygiène du code source
 
-- [ ] **Centraliser les fonctions dupliquées des notebooks dans `scripts/`** :
-  - `extract_base_dataset_name` et `prepare_benchmark_data` sont copiées-collées entre [detector.ipynb](file:///home/gabriel/Polytechnique/3A/internship/diva-2/detector.ipynb) et [multiclass.ipynb](file:///home/gabriel/Polytechnique/3A/internship/diva-2/multiclass.ipynb). Les factoriser dans un module `scripts/benchmark_utils.py`.
-- [ ] **Corriger la reproductibilité des graines dans `svm_art` et `svm_poissvm`** :
-  - Remplacer `hash(path_output_base)` (non déterministe entre exécutions Python à cause de `PYTHONHASHSEED`) par `hashlib.md5(...)` comme dans [openml_fetcher.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/scripts/data_generator/openml_fetcher.py#L64).
-- [ ] **Mettre à jour [generate_data_folder.py](file:///home/gabriel/Polytechnique/3A/internship/diva-2/generate_data_folder.py)** :
+- [ ] **Centraliser et brancher les fonctions dupliquées des notebooks sur `scripts/benchmark_utils.py`** :
+  - [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py) a été créé ; il reste à y intégrer le correctif `extract_base_dataset_name` (P0-bis) et à remplacer les fonctions dupliquées dans [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb#L150-L202) et [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb#L113-L165).
+- [ ] **Corriger la reproductibilité des graines dans tous les poisoners** :
+  - Remplacer `hash(path_output_base)` (non déterministe entre exécutions Python à cause de `PYTHONHASHSEED`) par `hashlib.md5(...)` dans [svm_art_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_art/svm_art_generate_metadb.py#L77), [svm_poissvm_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_poissvm/svm_poissvm_generate_metadb.py#L81) et [svm_biggio_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_biggio/svm_biggio_generate_metadb.py#L27), comme dans [openml_fetcher.py](file:///home/gabri/internship/diva-2/scripts/data_generator/openml_fetcher.py#L64).
+  - Fixer des graines déterministes locales (au lieu de l'état global `np.random` / `torch.randperm`) dans `badnets`, `poison_frogs`, `metapoison`, `witches_brew`, `svm_randomlabelflip` et `svm_featurenoiseinjection`.
+- [ ] **Corriger le bug `rate == 0` dans [svm_randomlabelflip_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_randomlabelflip/svm_randomlabelflip_generate_metadb.py#L33-L35)** :
+  - Si `rate == 0`, le `continue` saute `path_poison_data_list.append(path_poison_data)` à la ligne 48.
+- [ ] **Mettre à jour [generate_data_folder.py](file:///home/gabri/internship/diva-2/generate_data_folder.py)** :
   - Aligner `MODALITY_CONFIG` avec la liste exacte des méthodes documentées (vérifier `bullseye_polytope`, `svm_biggio`, `svm_falfa` qui sont dans `scripts/poisoner/` mais non utilisés dans `meta_db_universal.csv`).
   - Corriger le log final (`"900 Datasets"` vs `250 + 250 + 467 = 967`).
 - [ ] **Tester et valider les résultats de `poc_subsample.py`** :
   - Ajouter la gestion d'arguments CLI (`--rate`, `--methods`, `--chunk_size`, `--agg {mean_prob,majority_vote}`), ré-exécuter et archiver les résultats dans `results/`.
 - [ ] **Créer une suite de tests unitaires (`tests/`)** :
-  - Vérifier l'invariant $N_{\text{poisoned}} = N_{\text{clean}}$ pour **tous** les poisoners (aurait immédiatement attrapé le bug de `feature_collision`).
-  - Vérifier le schéma de `meta_db_universal.csv`, l'absence de fuite `BaseGroup` dans `GroupShuffleSplit`, et le déterminisme de l'extraction `pymfe`.
+  - Vérifier l'invariant $N_{\text{poisoned}} = N_{\text{clean}}$ pour **tous** les poisoners (aurait immédiatement attrapé le bug de `feature_collision` et `bullseye_polytope`).
+  - Vérifier le schéma de `meta_db_universal.csv`, l'absence totale de fuite `TrueBG` dans `GroupShuffleSplit`, et le déterminisme de l'extraction `pymfe`.
 
 ---
 
@@ -118,6 +156,7 @@ Aucun papier ne peut être accepté sans comparaison quantitative. Créer un scr
   - Remplacer *"fully model-agnostic / data-agnostic"* par des formulations rigoureuses précisant le périmètre réel (classification binaire, dépendance à `ResNet-18` pour les images, hypothèse de distribution couverte par la MetaDB).
   - Présenter le pipeline multiclasse / OOD comme une capacité exploratoire/complémentaire aux résultats nuancés (*preliminary* / *promising on structured families, limited on idiosyncratic attacks*), plutôt que comme une détection zero-day infaillible.
   - Nuancer *"stable across poisoning rates"* en reconnaissant explicitement la baisse observée à `5%` (et montrer les améliorations apportées ou discuter les limites théoriques à très faible taux).
+  - Discuter explicitement le **compromis latence / précision** de `TabPFN` (`59.3s` sur `778` datasets pour `0.889` AUC, modèle ~280 Mo) vs `HistGradientBoosting` (`4 ms` pour `0.867` AUC), ainsi que la nature *dirty-label* de l'implémentation `BadNets` (si elle n'est pas reclassée).
 - [ ] **Corriger toutes les références figures / algorithmes / sections** *(R1 #1)* :
   - Remplacer `"the training is given in 1"` (Section IV) par `"Algorithm 1"`.
   - Corriger `"two primary operational modalities"` (Section II-C) vs `"three operational modalities"` (Section V-B).
