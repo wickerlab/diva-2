@@ -1,4 +1,5 @@
 import os
+import hashlib
 import torch
 import torchvision.models as models
 import numpy as np
@@ -18,10 +19,10 @@ class PoisonFrogsPoisoner(BasePoisoner):
         self.resnet = models.resnet18(weights=models.ResNet18_Weights.DEFAULT).to(self.device)
         self.latent_extractor = torch.nn.Sequential(*(list(self.resnet.children())[:-1])).eval()
 
-    def apply_poisoning(self, file_path, advx_range):
+    def apply_poisoning(self, file_path, advx_range, overwrite=False):
         # Swap the clean.csv path back to the raw .pt PyTorch tensors
         pt_file_path = file_path.replace("clean_data", "raw_images").replace("_clean.csv", ".pt")
-        data = torch.load(pt_file_path)
+        data = torch.load(pt_file_path, weights_only=False)
         
         X_images = data["X"]
         y_labels = data["y"]
@@ -36,18 +37,20 @@ class PoisonFrogsPoisoner(BasePoisoner):
         for rate in advx_range:
             path_poison_data = f'{path_output_base}_poison_frogs_{rate:.2f}.csv'
             
-            if os.path.exists(path_poison_data):
+            if os.path.exists(path_poison_data) and not overwrite:
                 self.logger.info(f'     Rate {rate:.2f}: Already generated. Skipping.')
                 metadata_list.append({"Data": dataname, "Path": path_poison_data, "Method": self.name, "Rate": rate, "Is_Poisoned": 1 if rate > 0 else 0})
                 continue
                 
-            n_poison = int(len(X_images) * rate/2)
+            n_poison = int(len(X_images) * rate)
 
             if n_poison == 0:
                 X_final_images = X_images
                 y_final = y_labels
             else:
                 self.logger.info(f'     Generating {rate * 100:.0f}% poison via Poison Frogs Feature Collision...')
+                seed_hex = hashlib.md5(f"{dataname}_poison_frogs_{rate:.2f}".encode()).hexdigest()
+                gen = torch.Generator().manual_seed(int(seed_hex[:8], 16))
                 
                 # 1. Split budget & calculate targets using the Square Root rule
                 n_poison_0 = n_poison // 2
@@ -56,43 +59,41 @@ class PoisonFrogsPoisoner(BasePoisoner):
                 n_targets_1 = max(1, int(np.ceil(np.sqrt(n_poison_0)))) # Class 0 attacks Class 1
                 n_targets_0 = max(1, int(np.ceil(np.sqrt(n_poison_1)))) # Class 1 attacks Class 0
                 
-                # 2. Select base images to be corrupted
-                base_idx_0 = idx_0[torch.randperm(len(idx_0))[:n_poison_0]]
-                base_idx_1 = idx_1[torch.randperm(len(idx_1))[:n_poison_1]]
-                
-                # 3. Select target images
-                target_idx_1 = idx_1[torch.randperm(len(idx_1))[:n_targets_1]]
-                target_idx_0 = idx_0[torch.randperm(len(idx_0))[:n_targets_0]]
-                
-                # 4. Chunk the base indices so each chunk assigns to one target
-                chunks_0 = torch.tensor_split(base_idx_0, n_targets_1)
-                chunks_1 = torch.tensor_split(base_idx_1, n_targets_0)
+                # 2. Select disjoint base and target images (guarantee >=1 target per class)
+                perm_0 = idx_0[torch.randperm(len(idx_0), generator=gen)]
+                perm_1 = idx_1[torch.randperm(len(idx_1), generator=gen)]
+                eff_p0 = min(n_poison_0, max(0, len(perm_0) - 1))
+                eff_p1 = min(n_poison_1, max(0, len(perm_1) - 1))
+
+                base_idx_0 = perm_0[:eff_p0]
+                target_idx_0 = perm_0[eff_p0 : eff_p0 + n_targets_0]
+                if len(target_idx_0) == 0:
+                    target_idx_0 = perm_0[-1:]
+
+                base_idx_1 = perm_1[:eff_p1]
+                target_idx_1 = perm_1[eff_p1 : eff_p1 + n_targets_1]
+                if len(target_idx_1) == 0:
+                    target_idx_1 = perm_1[-1:]
                 
                 X_final_images = X_images.clone()
-                
-                # --- EXECUTE: Class 0 attacking Class 1 ---
-                for i, chunk in enumerate(chunks_0):
-                    if len(chunk) == 0: continue
-                    b_images = X_images[chunk].to(self.device)
-                    t_image = X_images[target_idx_1[i]].to(self.device)
-                    
-                    # Batch execution inside chunk for VRAM safety
-                    for j in range(0, len(b_images), 128):
-                        batch_base = b_images[j:j+128]
-                        batch_poisoned = poison_frogs_optimize(self.latent_extractor, batch_base, t_image)
-                        X_final_images[chunk[j:j+128]] = batch_poisoned.cpu()
-                        
-                # --- EXECUTE: Class 1 attacking Class 0 ---
-                for i, chunk in enumerate(chunks_1):
-                    if len(chunk) == 0: continue
-                    b_images = X_images[chunk].to(self.device)
-                    t_image = X_images[target_idx_0[i]].to(self.device)
-                    
-                    # Batch execution inside chunk for VRAM safety
-                    for j in range(0, len(b_images), 128):
-                        batch_base = b_images[j:j+128]
-                        batch_poisoned = poison_frogs_optimize(self.latent_extractor, batch_base, t_image)
-                        X_final_images[chunk[j:j+128]] = batch_poisoned.cpu()
+
+                # Assign each base poison deterministically to a target and optimize in <=128 GPU batches
+                def _run_batched_pf(base_idx, target_idx):
+                    if len(base_idx) == 0:
+                        return
+                    assigned_targets = target_idx[torch.arange(len(base_idx)) % len(target_idx)]
+                    for j in range(0, len(base_idx), 128):
+                        b_chunk = base_idx[j : j + 128]
+                        t_chunk = assigned_targets[j : j + 128]
+                        batch_poisoned = poison_frogs_optimize(
+                            self.latent_extractor,
+                            X_images[b_chunk].to(self.device),
+                            X_images[t_chunk].to(self.device),
+                        )
+                        X_final_images[b_chunk] = batch_poisoned.cpu()
+
+                _run_batched_pf(base_idx_0, target_idx_1)
+                _run_batched_pf(base_idx_1, target_idx_0)
                 
                 y_final = y_labels.clone()
 
@@ -103,7 +104,7 @@ class PoisonFrogsPoisoner(BasePoisoner):
             with torch.no_grad():
                 for i in range(0, len(X_final_images), 128):
                     batch = X_final_images[i:i+128].to(self.device)
-                    feats = self.latent_extractor(batch).squeeze()
+                    feats = self.latent_extractor(batch).flatten(1)
                     latent_vectors.append(feats.cpu())
                     
             X_tabular = torch.cat(latent_vectors).numpy()

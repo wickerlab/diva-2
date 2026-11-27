@@ -3,18 +3,19 @@ import torch.nn.functional as F
 
 def poison_frogs_optimize(latent_extractor, base_images, target_image, steps=250, lr=0.05, beta=0.1):
     """
-    Optimizes a batch of base images so their latent representations collide 
-    with a target image's representation, while penalizing visual distortion.
+    Optimizes a batch of base images so their latent representations collide
+    with target image representation(s), while penalizing visual distortion.
+    Supports either a single target [C, H, W] or per-sample targets [N, C, H, W].
     """
-    device = base_images.device
     latent_extractor.eval()
-    
+
     # 1. Get the target representation we want to mimic
     with torch.no_grad():
-        target_latent = latent_extractor(target_image.unsqueeze(0)).detach()
-    
-    # Broadcast the target to match the batch size of incoming poisons
-    target_latent = target_latent.expand(base_images.shape[0], -1, -1, -1)
+        if target_image.dim() == 3:
+            target_latent = latent_extractor(target_image.unsqueeze(0)).detach()
+            target_latent = target_latent.expand(base_images.shape[0], -1, -1, -1)
+        else:
+            target_latent = latent_extractor(target_image).detach()
     
     # Initialize poisons as a copy of the clean base images
     poison_images = base_images.clone().detach().requires_grad_(True)

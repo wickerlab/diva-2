@@ -1,4 +1,5 @@
 import os
+import hashlib
 import time
 import warnings
 import numpy as np
@@ -20,14 +21,13 @@ def _process_art_chunk(chunk_data):
     Isolated worker function for a specific batch. 
     Guarantees unique PRNG state and local surrogate math.
     """
-    x_chunk, y_chunk_art, X_clean_remainder, y_clean_remainder, chunk_seed = chunk_data
+    x_chunk, y_chunk_art, X_clean_remainder, y_clean_remainder, chunk_seed, surrogate_limit, max_iter = chunk_data
     
     # Ensure thread-local randomness
     np.random.seed(chunk_seed)
     
-    # Each thread randomly samples a unique 50-point background
-    MAX_COMPUTE_LIMIT = 50
-    surrogate_size = min(len(X_clean_remainder), MAX_COMPUTE_LIMIT)
+    # Sample surrogate background (capped for tractable QP complexity unless surrogate_limit is None)
+    surrogate_size = len(X_clean_remainder) if surrogate_limit is None else min(len(X_clean_remainder), surrogate_limit)
 
     idx_surr = np.random.choice(len(X_clean_remainder), surrogate_size, replace=False)
     X_surr_pool = X_clean_remainder[idx_surr]
@@ -55,18 +55,18 @@ def _process_art_chunk(chunk_data):
         classifier=art_surrogate, step=0.2, eps=1.0,
         x_train=X_s_train, y_train=y_s_train_art, 
         x_val=X_s_val, y_val=y_s_val_art, 
-        max_iter=5
+        max_iter=max_iter
     )
     
     chunk_malicious_x, chunk_malicious_y_art = attack.poison(x_chunk, y_chunk_art)
     return chunk_malicious_x, np.argmax(chunk_malicious_y_art, axis=1)
 
 
-def _generate_art_rate(rate, X_full, y_full, cols, path_output_base):
+def _generate_art_rate(rate, X_full, y_full, cols, path_output_base, surrogate_limit=50, max_iter=5, overwrite=False):
     path_poison_data = f'{path_output_base}_art_svm_{rate:.2f}.csv'
     n_poison = int(len(X_full) * rate) 
     
-    if os.path.exists(path_poison_data):
+    if os.path.exists(path_poison_data) and not overwrite:
         return path_poison_data
         
     if n_poison == 0:
@@ -74,7 +74,8 @@ def _generate_art_rate(rate, X_full, y_full, cols, path_output_base):
         return path_poison_data
 
     # --- 1. REPLACEMENT STRATEGY ---
-    seed_val = (hash(path_output_base) + int(rate * 100)) % (2**32)
+    seed_hex = hashlib.md5(f"{path_output_base}_{rate:.2f}".encode()).hexdigest()
+    seed_val = int(seed_hex[:8], 16)
     np.random.seed(seed_val)
     
     idx_all = np.arange(len(X_full))
@@ -104,7 +105,7 @@ def _generate_art_rate(rate, X_full, y_full, cols, path_output_base):
         chunks.append((
             x_chunk, y_chunk_art, 
             X_clean_remainder, y_clean_remainder, 
-            chunk_seed
+            chunk_seed, surrogate_limit, max_iter
         ))
 
     malicious_x_list = []
@@ -131,10 +132,12 @@ def _generate_art_rate(rate, X_full, y_full, cols, path_output_base):
 
 
 class ArtSvmPoisoner(BasePoisoner):
-    def __init__(self, base_folder):
+    def __init__(self, base_folder, surrogate_limit=50, max_iter=5):
         super().__init__(name="art_svm", base_folder=base_folder)
+        self.surrogate_limit = surrogate_limit
+        self.max_iter = max_iter
 
-    def apply_poisoning(self, file_path, advx_range):
+    def apply_poisoning(self, file_path, advx_range, overwrite=False):
         X_full, y_full, cols = open_csv(file_path)
         y_full = np.where(y_full == -1, 0, y_full)
         
@@ -145,7 +148,10 @@ class ArtSvmPoisoner(BasePoisoner):
 
         for rate in advx_range:
             try :
-                _generate_art_rate(rate, X_full, y_full, cols, path_output_base)
+                _generate_art_rate(
+                    rate, X_full, y_full, cols, path_output_base,
+                    surrogate_limit=self.surrogate_limit, max_iter=self.max_iter, overwrite=overwrite,
+                )
             except Exception as exc:
                 self.logger.error(f'ART attack failed for rate {rate} on {dataname}: {exc}')
 

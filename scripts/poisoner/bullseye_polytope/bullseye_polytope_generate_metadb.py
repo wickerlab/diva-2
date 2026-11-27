@@ -74,9 +74,10 @@ class BullseyePolytopePoisoner(BasePoisoner):
                     
                 poisoned_images = torch.cat(poisoned_batches)
                 
-                # Inject poisons back into the dataset with the WRONG (clean) label
-                X_final_images = torch.cat([X_images, poisoned_images])
-                y_final = torch.cat([y_labels, base_labels.cpu()]) 
+                # Strict replacement strategy: keep N constant and preserve clean labels
+                X_final_images = X_images.clone()
+                X_final_images[base_indices] = poisoned_images
+                y_final = y_labels.clone()
 
             # --- LATENT CONVERSION ---
             self.logger.info(f"     Extracting Latent features for rate {rate:.2f}...")
@@ -85,7 +86,7 @@ class BullseyePolytopePoisoner(BasePoisoner):
             with torch.no_grad():
                 for i in range(0, len(X_final_images), 128):
                     batch = X_final_images[i:i+128].to(self.device)
-                    feats = self.latent_extractor(batch).squeeze()
+                    feats = self.latent_extractor(batch).flatten(1)
                     latent_vectors.append(feats.cpu())
                     
             X_tabular = torch.cat(latent_vectors).numpy()

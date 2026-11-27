@@ -11,7 +11,7 @@ def bullseye_polytope_optimize(latent_extractor, base_images, target_image, step
     
     # 1. Get the target representation
     with torch.no_grad():
-        target_latent = latent_extractor(target_image.unsqueeze(0)).detach().squeeze()
+        target_latent = latent_extractor(target_image.unsqueeze(0)).flatten(1).squeeze(0).detach()
     
     # Initialize poisons as a copy of the clean base images
     poison_images = base_images.clone().detach().requires_grad_(True)
@@ -21,7 +21,7 @@ def bullseye_polytope_optimize(latent_extractor, base_images, target_image, step
         optimizer.zero_grad()
         
         # 2. Extract latent representations of the entire poison batch
-        poison_latent = latent_extractor(poison_images) # Shape: [N, 512]
+        poison_latent = latent_extractor(poison_images).flatten(1) # Shape: [N, 512]
         
         # 3. Polytope Objective: Calculate the Center of Mass (Mean) of the poisons
         poison_center = poison_latent.mean(dim=0)
