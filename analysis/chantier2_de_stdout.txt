@@ -1,0 +1,14 @@
+
+=== BASELINE D (DIVA v1 CLEAN-ACCURACY GAP) & BASELINE E (CLEAN-REFERENCE UPPER BOUND) ===
+Computed batched DIVA-X probs for 175 test datasets. Running DIVA v1 & Clean-Reference eval...
+
+Evaluated 174 test datasets (Clean=35, Poisoned=139):
+  DIVA v1 Clean-Acc Regression RMSE: Ridge=0.0726 (R2=0.787) | SVR=0.1057 (R2=0.548)
+  [DIVA-X (TabPFN, Clean-Agnostic)   ] (None (Agnostic)   ) | AUC=0.8625 | Acc@80Clean=0.6897
+  [Baseline D: DIVA v1 (SVR Gap)     ] (Clean Test Set    ) | AUC=0.4395 | Acc@80Clean=0.4023
+  [Baseline D: DIVA v1 (Ridge Gap)   ] (Clean Test Set    ) | AUC=0.3688 | Acc@80Clean=0.3103
+  [Baseline E: Ref 1-NN Dist         ] (Clean Subset (30%)) | AUC=0.5993 | Acc@80Clean=0.3736
+  [Baseline E: Ref Wasserstein       ] (Clean Subset (30%)) | AUC=0.6478 | Acc@80Clean=0.4943
+  [Baseline E: Ref MMD^2             ] (Clean Subset (30%)) | AUC=0.6424 | Acc@80Clean=0.4828
+
+Saved Chantier 2 results (['baseline_b', 'baseline_c', 'baseline_de']) to results/baselines_checkpoint.pkl

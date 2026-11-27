@@ -1,0 +1,184 @@
+
+=== 1. BREAKDOWN BY RATE (10 SEEDS) ===
+
+[All-Train Model] Poisoned Detection Accuracy by Rate (mean +/- std over 10 seeds):
+  Rate 0.05: 0.6292 +/- 0.0454
+  Rate 0.10: 0.7488 +/- 0.0456
+  Rate 0.15: 0.8147 +/- 0.0392
+  Rate 0.20: 0.8630 +/- 0.0218
+  Rate 0.25: 0.8633 +/- 0.0335
+  Rate 0.30: 0.8608 +/- 0.0258
+  Clean (incl. feature_noise_svm): 0.8028 +/- 0.0523
+
+[All-Train Model] Method x Rate Accuracy (sorted by 5% accuracy):
+             Method      Family          5%         10%         15%         20%         25%         30%
+learning_to_confuse Clean_Label 0.407±0.173 0.588±0.250 0.660±0.167 0.516±0.153 0.526±0.174 0.409±0.183
+           alfa_svm  Label_Flip 0.419±0.070 0.700±0.103 0.808±0.062 0.855±0.069 0.872±0.055 0.818±0.105
+         metapoison Clean_Label 0.422±0.258 0.306±0.369 0.284±0.169 0.432±0.134 0.455±0.326 0.472±0.181
+    random_flip_svm  Label_Flip 0.434±0.114 0.796±0.084 0.887±0.072 0.943±0.028 0.928±0.047 0.984±0.027
+       witches_brew Clean_Label 0.493±0.270 0.601±0.237 0.515±0.263 0.552±0.126 0.678±0.211 0.677±0.164
+        poissvm_svm  Family_SVM 0.661±0.057 0.889±0.108 0.962±0.058 0.943±0.071 0.981±0.038 0.978±0.034
+            badnets Clean_Label 0.664±0.270 0.754±0.200 0.828±0.145 0.903±0.135 0.908±0.118 0.899±0.106
+            art_svm  Family_SVM 0.672±0.089 0.841±0.100 0.918±0.063 0.975±0.040 1.000±0.000 1.000±0.000
+  feature_collision Clean_Label 0.874±0.102 0.924±0.073 0.956±0.061 0.992±0.025 1.000±0.000 0.978±0.048
+       poison_frogs Clean_Label 0.980±0.060 0.986±0.043 0.963±0.080 1.000±0.000 0.905±0.152 0.991±0.027
+
+[All-Train Model] Family x Rate Accuracy:
+  Label_Flip   | 5%: 0.431±0.069 | 10%: 0.753±0.054 | 15%: 0.850±0.020 | 20%: 0.906±0.030 | 25%: 0.898±0.023 | 30%: 0.910±0.040
+  Family_SVM   | 5%: 0.666±0.070 | 10%: 0.860±0.079 | 15%: 0.937±0.046 | 20%: 0.962±0.035 | 25%: 0.991±0.018 | 30%: 0.985±0.023
+  Clean_Label  | 5%: 0.672±0.101 | 10%: 0.687±0.113 | 15%: 0.738±0.080 | 20%: 0.765±0.073 | 25%: 0.781±0.071 | 30%: 0.772±0.053
+
+[All-Train Model] Cross-Modality Attacks at 5% vs 30%:
+  alfa_svm         | Synthetic | 5%: 0.164±0.118 | 30%: 0.963±0.074
+  alfa_svm         | OpenML    | 5%: 0.290±0.285 | 30%: 0.569±0.197
+  alfa_svm         | Vision    | 5%: 0.779±0.150 | 30%: 0.969±0.059
+  random_flip_svm  | Synthetic | 5%: 0.156±0.145 | 30%: 0.990±0.030
+  random_flip_svm  | OpenML    | 5%: 0.314±0.240 | 30%: 0.973±0.055
+  random_flip_svm  | Vision    | 5%: 0.948±0.108 | 30%: 1.000±0.000
+
+[LOAO Target-Centric] Unseen Attack Detection Accuracy by Rate (10 seeds):
+             Method     Overall          5%         10%         15%         20%         25%         30%
+         metapoison 0.286±0.143 0.274±0.219 0.226±0.251 0.198±0.105 0.311±0.173 0.396±0.316 0.345±0.206
+learning_to_confuse 0.446±0.105 0.280±0.220 0.516±0.255 0.596±0.174 0.480±0.199 0.446±0.213 0.361±0.169
+           alfa_svm 0.520±0.055 0.327±0.049 0.513±0.100 0.573±0.121 0.626±0.136 0.571±0.101 0.526±0.117
+    random_flip_svm 0.668±0.048 0.337±0.090 0.616±0.134 0.641±0.114 0.745±0.080 0.798±0.090 0.799±0.072
+       witches_brew 0.465±0.139 0.509±0.284 0.536±0.227 0.441±0.229 0.497±0.087 0.453±0.211 0.445±0.251
+        poissvm_svm 0.859±0.041 0.555±0.090 0.835±0.153 0.952±0.060 0.926±0.106 0.945±0.073 0.962±0.039
+            badnets 0.674±0.104 0.574±0.261 0.560±0.112 0.755±0.137 0.800±0.182 0.732±0.305 0.592±0.143
+            art_svm 0.870±0.035 0.623±0.101 0.841±0.100 0.889±0.083 0.961±0.052 1.000±0.000 1.000±0.000
+       poison_frogs 0.730±0.131 0.702±0.233 0.783±0.179 0.744±0.149 0.676±0.238 0.634±0.274 0.743±0.297
+  feature_collision 0.910±0.043 0.786±0.154 0.788±0.097 0.956±0.061 0.965±0.045 0.990±0.030 0.946±0.052
+
+=== 2. ZERO-DAY & LOFO FAILURE ANALYSIS ===
+
+[Binary LOFO] Holdout Entire Macro-Family (10-Seed Mean +/- Std):
+  witches_brew           (Clean_Label ): 0.0958 +/- 0.0513
+  metapoison             (Clean_Label ): 0.1046 +/- 0.0789
+  learning_to_confuse    (Clean_Label ): 0.1183 +/- 0.0630
+  poison_frogs           (Clean_Label ): 0.1629 +/- 0.0617
+  badnets                (Clean_Label ): 0.2105 +/- 0.0738
+  alfa_svm               (Label_Flip  ): 0.3063 +/- 0.0863
+  random_flip_svm        (Label_Flip  ): 0.3922 +/- 0.0557
+  art_svm                (Family_SVM  ): 0.7524 +/- 0.0565
+  poissvm_svm            (Family_SVM  ): 0.7760 +/- 0.0507
+  feature_collision      (Clean_Label ): 0.8834 +/- 0.0476
+
+[Binary LOAO] Target-Centric & Clean Retention (10-Seed Mean +/- Std):
+  Holdout alfa_svm             -> Target Acc: 0.5205±0.0552 | Clean Acc: 0.8439±0.0407
+  Holdout art_svm              -> Target Acc: 0.8698±0.0346 | Clean Acc: 0.8043±0.0497
+  Holdout badnets              -> Target Acc: 0.6740±0.1039 | Clean Acc: 0.8334±0.0430
+  Holdout feature_collision    -> Target Acc: 0.9104±0.0428 | Clean Acc: 0.8025±0.0500
+  Holdout learning_to_confuse  -> Target Acc: 0.4463±0.1050 | Clean Acc: 0.8269±0.0476
+  Holdout metapoison           -> Target Acc: 0.2861±0.1429 | Clean Acc: 0.8472±0.0381
+  Holdout poison_frogs         -> Target Acc: 0.7297±0.1310 | Clean Acc: 0.8264±0.0408
+  Holdout poissvm_svm          -> Target Acc: 0.8591±0.0414 | Clean Acc: 0.8020±0.0521
+  Holdout random_flip_svm      -> Target Acc: 0.6682±0.0482 | Clean Acc: 0.8369±0.0454
+  Holdout witches_brew         -> Target Acc: 0.4649±0.1394 | Clean Acc: 0.8264±0.0434
+
+[Multiclass Cascade All-Data (Seed 42)] Prediction Breakdown per True Method:
+Pipe_Pred            Clean_Label  Family_SVM  Label_Flip  Out_of_Distribution  clean
+Method                                                                              
+alfa_svm                     9.2         0.0        48.7                 13.2   28.9
+art_svm                      0.0        59.7         7.5                 23.9    9.0
+badnets                     74.1         0.0        22.2                  3.7    0.0
+clean                       18.1         0.0         1.6                  3.6   76.6
+feature_collision           84.0         1.2         3.7                 11.1    0.0
+learning_to_confuse         52.8         0.0         8.3                  8.3   30.6
+metapoison                  53.6         0.0         3.6                 10.7   32.1
+poison_frogs                84.0         0.0         0.0                  8.0    8.0
+poissvm_svm                  1.6        70.3         7.8                 10.9    9.4
+random_flip_svm             12.0         4.0        60.0                  9.0   15.0
+witches_brew                69.2         0.0         0.0                  7.7   23.1
+
+[Multiclass Cascade All-Data] Stage 1 Mean Prob & Stage 2 Argmax (Ignoring Stage 1 Gate) per Method:
+  alfa_svm               (n= 76) | S1>=0.76:  71.1% (mean p=0.804) | S2 argmax: Label_Flip:82.9%, Clean_Label:14.5%, Family_SVM:2.6%
+  art_svm                (n= 67) | S1>=0.76:  91.0% (mean p=0.927) | S2 argmax: Family_SVM:74.6%, Label_Flip:19.4%, Clean_Label:6.0%
+  badnets                (n= 27) | S1>=0.76: 100.0% (mean p=0.899) | S2 argmax: Clean_Label:77.8%, Label_Flip:22.2%
+  clean                  (n=248) | S1>=0.76:  23.4% (mean p=0.391) | S2 argmax: Label_Flip:62.9%, Clean_Label:34.3%, Family_SVM:2.8%
+  feature_collision      (n= 81) | S1>=0.76: 100.0% (mean p=0.978) | S2 argmax: Clean_Label:87.7%, Label_Flip:7.4%, Family_SVM:4.9%
+  learning_to_confuse    (n= 36) | S1>=0.76:  69.4% (mean p=0.833) | S2 argmax: Clean_Label:86.1%, Label_Flip:13.9%
+  metapoison             (n= 28) | S1>=0.76:  67.9% (mean p=0.817) | S2 argmax: Clean_Label:92.9%, Label_Flip:7.1%
+  poison_frogs           (n= 25) | S1>=0.76:  92.0% (mean p=0.930) | S2 argmax: Clean_Label:100.0%
+  poissvm_svm            (n= 64) | S1>=0.76:  90.6% (mean p=0.940) | S2 argmax: Family_SVM:75.0%, Label_Flip:23.4%, Clean_Label:1.6%
+  random_flip_svm        (n=100) | S1>=0.76:  85.0% (mean p=0.887) | S2 argmax: Label_Flip:83.0%, Clean_Label:12.0%, Family_SVM:5.0%
+  witches_brew           (n= 26) | S1>=0.76:  76.9% (mean p=0.808) | S2 argmax: Clean_Label:96.2%, Label_Flip:3.8%
+
+[Multiclass Zero-Day Holdout (from multiclass_checkpoint.pkl)]:
+   Holdout_Poisoner True_Macro_Family  Known_Poison_Family_Acc  Zero_Day_Intra_Family_Acc  Zero_Day_OOD_Rate  Clean_Retention_Acc
+           alfa_svm        Label_Flip                 0.707048                   0.263158           0.236842             0.766129
+            art_svm        Family_SVM                 0.656587                   0.477612           0.343284             0.766129
+            badnets       Clean_Label                 0.648111                   0.629630           0.111111             0.766129
+  feature_collision       Clean_Label                 0.619154                   0.000000           0.135802             0.766129
+learning_to_confuse       Clean_Label                 0.649798                   0.472222           0.083333             0.766129
+         metapoison       Clean_Label                 0.647410                   0.571429           0.071429             0.766129
+       poison_frogs       Clean_Label                 0.623762                   0.560000           0.240000             0.766129
+        poissvm_svm        Family_SVM                 0.650215                   0.562500           0.140625             0.766129
+    random_flip_svm        Label_Flip                 0.720930                   0.290000           0.150000             0.766129
+       witches_brew       Clean_Label                 0.640873                   0.692308           0.038462             0.766129
+
+[Modality composition of Clean_Label family]:
+Modality             OpenML  Synthetic  Vision
+Method                                        
+badnets                   0          0     192
+feature_collision       134        139       0
+learning_to_confuse       0          0     225
+metapoison                0          0     221
+poison_frogs              0          0     205
+witches_brew              0          0     218
+
+=== 3. C-MEASURES DIFFERENTIAL PROFILING & 2D VISUALIZATION ===
+  alfa_svm             | n=538 | Mean L2 shift:  5.17 (5%:  3.42, 30%:  6.44) | Top shifts: naive_bayes.mean(-0.79), leaves_per_class.sd(-0.20), best_node.mean(-0.59), tree_imbalance.sd(-0.19), elite_nn.mean(-0.56)
+  art_svm              | n=307 | Mean L2 shift:  6.93 (5%:  4.08, 30%:  7.49) | Top shifts: naive_bayes.sd(+1.96), linear_discr.sd(+1.84), one_nn.sd(+1.39), best_node.sd(+1.32), one_nn.mean(-1.09)
+  badnets              | n=219 | Mean L2 shift:  4.67 (5%:  2.82, 30%:  6.13) | Top shifts: leaves_per_class.sd(+0.11), tree_imbalance.sd(+0.01), tree_shape.sd(+0.20), naive_bayes.mean(-0.58), elite_nn.mean(-0.57)
+  feature_collision    | n=354 | Mean L2 shift:  7.34 (5%:  4.29, 30%:  9.68) | Top shifts: linear_discr.sd(+2.33), naive_bayes.sd(+2.14), one_nn.mean(-1.92), n3.mean(+1.64), one_nn.sd(+1.45)
+  feature_noise_svm    | n=523 | Mean L2 shift:  1.45 (5%:  1.02, 30%:  1.57) | Top shifts: leaves_per_class.sd(+0.00), elite_nn.sd(-0.05), tree_imbalance.sd(+0.00), leaves_branch.sd(+0.03), tree_depth.sd(+0.03)
+  learning_to_confuse  | n=261 | Mean L2 shift:  2.60 (5%:  1.88, 30%:  2.95) | Top shifts: leaves_per_class.sd(+0.02), tree_imbalance.sd(+0.14), elite_nn.sd(+0.00), leaves_branch.sd(+0.13), tree_depth.sd(+0.13)
+  metapoison           | n=249 | Mean L2 shift:  0.05 (5%:  0.01, 30%:  0.04) | Top shifts: elite_nn.sd(-0.01), worst_node.sd(-0.01), leaves_per_class.sd(-0.00), linear_discr.sd(-0.00), elite_nn.mean(+0.00)
+  poison_frogs         | n=230 | Mean L2 shift:  3.99 (5%:  2.66, 30%:  5.34) | Top shifts: leaves_per_class.sd(-0.23), tree_imbalance.sd(+0.07), elite_nn.sd(+0.24), tree_shape.sd(+0.16), elite_nn.mean(-0.46)
+  poissvm_svm          | n=334 | Mean L2 shift:  7.67 (5%:  3.98, 30%:  8.12) | Top shifts: naive_bayes.sd(+1.83), linear_discr.sd(+1.64), one_nn.sd(+1.25), best_node.sd(+1.14), one_nn.mean(-1.13)
+  random_flip_svm      | n=598 | Mean L2 shift: 19.21 (5%: 17.37, 30%:  8.61) | Top shifts: leaves_homo.sd(+11.80), leaves_homo.mean(+3.92), one_nn.mean(-1.21), n3.mean(+1.19), nodes_per_inst(+1.19)
+  witches_brew         | n=244 | Mean L2 shift:  2.59 (5%:  2.14, 30%:  2.83) | Top shifts: leaves_per_class.sd(-0.11), tree_imbalance.sd(-0.01), elite_nn.sd(-0.04), tree_shape.sd(+0.01), leaves_branch.sd(+0.08)
+
+PCA explained variance ratio (2D): 0.4523 ([0.28836121 0.16392379])
+
+=== 4. AUDIT OF data/acc_drop_cache.json ===
+
+[acc_drop_cache.json] Summary by Method (Rate > 0):
+                       n    mean  median     q25     q75  pct_zero  pct_lt_1pct
+Method                                                                         
+witches_brew         244  0.3151  0.2873  0.0814  0.4922    5.7377      10.6557
+metapoison           249  0.3041  0.2889  0.0442  0.4895   18.0723      20.4819
+learning_to_confuse  261  0.2897  0.2512  0.0528  0.4765    4.5977      11.8774
+badnets              219  0.2778  0.2444  0.0556  0.4444    4.5662       8.2192
+poison_frogs         230  0.2690  0.2435  0.0513  0.4428    3.9130       7.3913
+alfa_svm             538  0.2255  0.1912  0.0759  0.3074    3.1599       4.8327
+random_flip_svm      598  0.1185  0.0000  0.0000  0.1621   64.3813      64.8829
+poissvm_svm          334  0.0342  0.0131  0.0000  0.0526   37.7246      47.9042
+art_svm              307  0.0253  0.0042  0.0000  0.0347   44.2997      56.6775
+feature_collision    354  0.0000  0.0000  0.0000  0.0000  100.0000     100.0000
+feature_noise_svm    523  0.0000  0.0000  0.0000  0.0000  100.0000     100.0000
+
+[acc_drop_cache.json] Mean Accuracy Drop by Method x Rate:
+Rate                  0.05   0.10   0.15   0.20   0.25   0.30
+Method                                                       
+alfa_svm             17.60  18.59  20.52  22.19  25.02  30.74
+art_svm               0.20   0.87   1.37   2.89   5.56   6.22
+badnets              23.96  28.86  28.41  28.95  31.27  26.28
+feature_collision     0.00   0.00   0.00   0.00   0.00   0.00
+feature_noise_svm     0.00   0.00   0.00   0.00   0.00   0.00
+learning_to_confuse  31.88  27.31  26.99  33.13  27.12  26.78
+metapoison           27.48  31.31  30.02  31.95  30.82  31.40
+poison_frogs         32.28  20.74  24.36  29.36  25.40  27.96
+poissvm_svm           0.52   0.56   1.81   2.62   5.65   7.76
+random_flip_svm      13.54  13.60   9.04  10.18  14.22  10.90
+witches_brew         31.39  28.59  32.69  25.03  37.25  32.73
+
+[acc_drop_cache.json] Cross-Modality Mean Drop (alfa_svm, random_flip_svm):
+Rate                        0.05   0.10   0.15   0.20   0.25   0.30
+Method          Modality                                           
+alfa_svm        OpenML      2.66   7.97  11.29  18.30  19.82  24.35
+                Synthetic   3.00   6.88  11.03  15.72  23.11  26.65
+                Vision     38.36  30.87  33.81  29.28  31.19  40.88
+random_flip_svm OpenML      0.00   0.00   0.00   0.00   0.00   0.00
+                Synthetic   0.00   0.00   0.00   0.00   0.00   0.00
+                Vision     35.05  29.25  27.13  38.00  32.97  33.32

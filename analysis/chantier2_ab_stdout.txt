@@ -1,0 +1,37 @@
+
+=== ABLATION: C-MEASURE GROUPS WITH TABPFN (10 SEEDS ALL-TRAIN, 3 SEEDS LOAO/LOFO) ===
+  [All-72                  ] (72 cols) | AUC=0.8892 | Acc@0.76=0.7949 | Clean=0.8028 | LOAO=0.6429 | LOFO=0.3802
+  [Complexity              ] (34 cols) | AUC=0.8717±0.0211 | Acc@0.76=0.7828 | Clean=0.7769 | LOAO=0.6450 | LOFO=0.4149
+  [Model-Based             ] (24 cols) | AUC=0.8005±0.0194 | Acc@0.76=0.6781 | Clean=0.8039 | LOAO=0.4895 | LOFO=0.3736
+  [Landmarking             ] (14 cols) | AUC=0.8277±0.0286 | Acc@0.76=0.7051 | Clean=0.8159 | LOAO=0.5281 | LOFO=0.4042
+  [Complexity+Model-Based  ] (58 cols) | AUC=0.8827±0.0221 | Acc@0.76=0.7857 | Clean=0.8172 | LOAO=0.6429 | LOFO=0.4111
+  [Complexity+Landmarking  ] (48 cols) | AUC=0.8827±0.0240 | Acc@0.76=0.7988 | Clean=0.7826 | LOAO=0.6684 | LOFO=0.3984
+  [Model-Based+Landmarking ] (38 cols) | AUC=0.8635±0.0258 | Acc@0.76=0.7385 | Clean=0.8357 | LOAO=0.5625 | LOFO=0.4117
+
+=== FEATURE IMPORTANCE (LIGHTGBM & RANDOM FOREST 10-SEED PERMUTATION AUC) ===
+Top 15 C-Measures by 10-Seed LightGBM Permutation ROC-AUC Importance:
+            Feature       Group  LGBM_Gain  LGBM_Perm_AUC  RF_Perm_AUC
+            l3.mean  Complexity  2259.7855         0.0345       0.0112
+     nodes_per_inst Model-Based  1626.5499         0.0150       0.0116
+    linear_discr.sd Landmarking  1642.3154         0.0138       0.0063
+        one_nn.mean Landmarking  1846.5702         0.0124       0.0059
+          one_nn.sd Landmarking   796.6915         0.0116       0.0035
+     naive_bayes.sd Landmarking  1089.8058         0.0100       0.0091
+                 n1  Complexity  2001.9365         0.0095       0.0043
+var_importance.mean Model-Based  1165.0408         0.0093      -0.0001
+            l1.mean  Complexity   547.8430         0.0079       0.0014
+                 t4  Complexity  1157.2291         0.0059       0.0015
+           cls_coef  Complexity   947.2698         0.0058       0.0003
+  linear_discr.mean Landmarking   966.3730         0.0056       0.0021
+   naive_bayes.mean Landmarking  1276.3171         0.0047       0.0046
+            n2.mean  Complexity   616.2816         0.0046       0.0009
+                 t1  Complexity   704.1814         0.0043       0.0008
+
+Importance Sum by Group:
+              LGBM_Gain  LGBM_Perm_AUC  RF_Perm_AUC
+Group                                              
+Complexity   17710.1692         0.1066       0.0383
+Landmarking  11778.2125         0.0694       0.0413
+Model-Based   9320.1048         0.0425       0.0186
+
+Saved Chantier 2 results (['baseline_b', 'baseline_c', 'baseline_de', 'baseline_a', 'ablation']) to results/baselines_checkpoint.pkl

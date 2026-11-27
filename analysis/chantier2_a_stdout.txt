@@ -1,0 +1,6 @@
+
+=== BASELINE A: SIMPLE DATASET STATS + TABPFN (10 SEEDS ALL-TRAIN, 3 SEEDS LOAO/LOFO) ===
+  [SimpleStats+TabPFN@0.76 ] AUC=0.7804±0.0279 | Acc=0.6213 | Clean=0.8157 | LOAO=0.2425 | LOFO=0.1712
+  [SimpleStats+TabPFN@0.50 ] AUC=0.7804±0.0279 | Acc=0.7646 | Clean=0.3860 | LOAO=0.8447 | LOFO=0.3230
+
+Saved Chantier 2 results (['baseline_b', 'baseline_c', 'baseline_de', 'baseline_a']) to results/baselines_checkpoint.pkl

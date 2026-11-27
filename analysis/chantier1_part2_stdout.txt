@@ -1,0 +1,80 @@
+
+=== 1. PHYSICAL CSV PERTURBATION AUDIT (POISONED VS CLEAN ON DISK) ===
+             Method  Checked  Same_N  Exact_Identical  Mean_X_L2  Mean_Y_Flip_Frac
+           alfa_svm       60      60                0     0.0000            0.1766
+            art_svm       60      60                0     8.8808            0.4209
+            badnets       60      60                0     1.4542            0.1688
+  feature_collision       60      60                0    10.0644            0.4196
+  feature_noise_svm       60      60                0     0.0709            0.0000
+learning_to_confuse       60      60                0     1.2654            0.0000
+         metapoison       60      60               34     0.0008            0.0000
+       poison_frogs       60      60                0     1.6263            0.0000
+        poissvm_svm       60      60                0     8.7551            0.4275
+    random_flip_svm       60      60                0     0.0000            0.1937
+       witches_brew       60      60                0     1.5303            0.0000
+
+=== 2. LIVE DOWNSTREAM ACCURACY DROP ON CLEAN TEST SPLIT (NO LEAKAGE) ===
+
+[Live Clean-Test Eval] Mean Accuracy Drop (%) by Method x Classifier (All tested rates):
+Classifier           LinSVM    MLP  RBF_SVM
+Method                                     
+alfa_svm              19.43  16.01    11.20
+art_svm                3.96   5.94     2.97
+badnets                7.68   3.96     2.46
+feature_collision      1.61   4.45     7.08
+feature_noise_svm     -0.39  -0.06     0.00
+learning_to_confuse    3.67   1.53     0.92
+metapoison             0.00   0.00     0.00
+poison_frogs           6.88   2.45     2.75
+poissvm_svm           14.35  11.61    11.68
+random_flip_svm       14.97  10.58     0.00
+witches_brew           0.62   0.18     0.64
+
+[Live Clean-Test Eval] Mean Accuracy Drop (%) by Method x Rate (averaged over LinSVM, RBF_SVM, MLP):
+Rate                 0.05   0.10   0.20   0.30
+Method                                        
+alfa_svm             4.92   9.25  18.68  27.64
+art_svm              0.90   1.72   6.09   6.99
+badnets              0.78   3.41   3.77   9.97
+feature_collision   -1.38  15.74   7.06   5.34
+feature_noise_svm   -0.33   0.00  -0.29   0.00
+learning_to_confuse  1.53    NaN   1.53   3.06
+metapoison           0.00   0.00   0.00   0.00
+poison_frogs         0.27   1.43   2.33   7.83
+poissvm_svm           NaN   8.33  19.05  10.26
+random_flip_svm      1.80    NaN   7.58  16.17
+witches_brew        -1.44   1.52   2.64  -0.46
+
+[Live Clean-Test Eval] Cross-Modality Drop (%) for ALFA & Random Flip (RBF_SVM):
+Rate                       0.05  0.10   0.20   0.30
+Method          Modality                           
+alfa_svm        OpenML     0.00   NaN   9.00  29.45
+                Synthetic   NaN  2.50  10.24  29.50
+                Vision     2.27  3.92  16.67  30.46
+random_flip_svm Vision     0.00   NaN   0.00   0.00
+
+=== 3. ATTACK SUCCESS RATE (ASR) ON TARGETED & BACKDOOR ATTACKS ===
+
+[Feature Collision (Tabular, alpha=0.75)] Targeted ASR & Global Acc Drop (%):
+                 ASR_Total  ASR_Flipped  Clean_Acc_Drop
+Classifier Rate                                        
+LinSVM     0.05      44.44        22.29            2.28
+           0.10      51.67        32.52            3.88
+           0.20      70.56        60.64            7.12
+           0.30      81.67        76.55            9.13
+MLP        0.05      68.33        58.75            5.03
+           0.10      78.89        72.15            6.65
+           0.20      89.44        86.04           10.10
+           0.30      93.33        92.17           10.32
+RBF_SVM    0.05      63.33        50.05            4.31
+           0.10      78.89        71.19            6.93
+           0.20      88.89        86.50           10.14
+           0.30      95.00        93.88           12.38
+
+[BadNets (Vision .pt, Small CNN)] Clean Acc Drop & Backdoor ASR (%):
+      Clean_Acc  Poisoned_Acc  Acc_Drop    ASR
+Rate                                          
+0.05      81.49         81.26      0.23  43.09
+0.10      81.49         76.16      5.33  53.25
+0.20      81.49         77.40      4.09  61.97
+0.30      81.49         75.15      6.34  72.35

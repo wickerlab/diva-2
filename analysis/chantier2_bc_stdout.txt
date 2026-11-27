@@ -1,0 +1,16 @@
+
+=== BASELINE B: ALTERNATIVE CLASSIFIERS ON 72 C-MEASURES (10 SEEDS) ===
+  [DIVA-X (TabPFN@0.76)   ] AUC=0.8892±0.0252 | Acc=0.7949±0.0226 | Clean=0.8028 | LOAO=0.6429 | LOFO=0.3802 | Fit=25.28s Pred=59.295s
+  [LightGBM                ] AUC=0.8652±0.0249 | Acc=0.8124±0.0162 | Clean=0.5762 | LOAO=0.8408 | LOFO=0.5731 | Fit=22.08s Pred=0.003s
+  [HistGradientBoosting    ] AUC=0.8667±0.0226 | Acc=0.8163±0.0171 | Clean=0.5818 | LOAO=0.8478 | LOFO=0.5758 | Fit=0.50s Pred=0.004s
+  [RandomForest            ] AUC=0.8617±0.0231 | Acc=0.8122±0.0185 | Clean=0.5250 | LOAO=0.8748 | LOFO=0.5916 | Fit=0.50s Pred=0.066s
+  [MLP                     ] AUC=0.8396±0.0297 | Acc=0.7892±0.0149 | Clean=0.5400 | LOAO=0.8228 | LOFO=0.5653 | Fit=0.35s Pred=0.007s
+  [LogisticRegression      ] AUC=0.7925±0.0192 | Acc=0.7600±0.0143 | Clean=0.4440 | LOAO=0.8226 | LOFO=0.5401 | Fit=0.02s Pred=0.000s
+
+=== BASELINE C: UNSUPERVISED ONE-CLASS ANOMALY DETECTION (ZERO-POISON TRAIN, 10 SEEDS) ===
+  [IsolationForest     ] AUC=0.5839±0.0370 | PR-AUC=0.7436 | Acc@80Clean=0.4399 (CleanRet=0.7887)
+  [OneClassSVM         ] AUC=0.6007±0.0357 | PR-AUC=0.7623 | Acc@80Clean=0.4991 (CleanRet=0.7608)
+  [LocalOutlierFactor  ] AUC=0.6455±0.0243 | PR-AUC=0.8042 | Acc@80Clean=0.5598 (CleanRet=0.7034)
+  [Mahalanobis_LW      ] AUC=0.6101±0.0292 | PR-AUC=0.7707 | Acc@80Clean=0.4991 (CleanRet=0.7237)
+
+Saved all Chantier 2 results to results/baselines_checkpoint.pkl
