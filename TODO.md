@@ -68,7 +68,7 @@ Ces points affectent directement la validité du code expérimental et doivent �
 ## P1 — Nouvelles expériences indispensables (Critiques majeures R1, R2, R3)
 
 > **Organisation en Chantiers** : Les travaux de P1 sont structurés en 4 chantiers alignés avec [analysis/README.md](file:///home/gabri/internship/diva-2/analysis/README.md).  
-> Les **Chantiers 1, 2 et 3** sont terminés. Le **Chantier 4** constitue la **P1 restante** à exécuter après implémentation dans `scripts/`.
+> **Tous les chantiers de P1 (Chantiers 1, 2, 3 et 4) sont désormais terminés.**
 
 ### Synthèse des temps d'exécution estimés (P1 restante, une fois le code prêt)
 
@@ -110,40 +110,18 @@ Documenté dans [analysis/chantier_3_exact_and_backbone.md](file:///home/gabri/i
 
 ---
 
-### [À faire] Chantier 4 — Bruit naturel (SLN vs Feature Noise) & Résilience aux faibles taux (1%–5%) *(R1 #3, R3 #1, R3 #3)*
+### [Terminé] Chantier 4 — Bruit naturel (SLN vs Feature Noise) & Résilience aux faibles taux (1%–5%) *(R1 #3, R3 #1, R3 #3)*
 
-Ce chantier comble les deux réserves expérimentales majeures des reviewers : la robustesse face au bruit stochastique de labels et l'amélioration de la détection à 1%–5%.
+Documenté dans [analysis/chantier_4_sln_and_low_rates.md](file:///home/gabri/internship/diva-2/analysis/chantier_4_sln_and_low_rates.md).
 
-- [ ] **4.1. Traitement rigoureux du bruit naturel : Stochastic Label Noise (SLN)** *(R3 #3)*
-  - *Objectif* : Valider expérimentalement la séparation entre bruit naturel de labels et attaques contradictoires :
-    - Implémenter un générateur de vrai **Stochastic Label Noise (SLN)** par inversion binomiale uniforme de labels aux taux $\eta \in \{2\%, 5\%, 10\%, 20\%\}$ sur un ensemble de ~100 datasets propres tabulaires et vision.
-    - Extraire les 72 C-Measures de ces variantes bruitées via `scripts/cmeasures.py`.
-    - **Ablation dédiée TabPFN (10 seeds)** :
-      1. Modèle entraîné *avec* contrôle bruité SLN étiqueté `clean` ($y=0$),
-      2. Modèle entraîné *sans* contrôle bruité (datasets purs uniquement).
-    - Mesurer le taux de faux positifs (FPR) sur données bruitées et vérifier que DIVA-X distingue le SLN non corrélé des attaques contradictoires optimisées (`ALFA SVM`, `random_flip_svm`).
-  - *Temps d'exécution estimé une fois le code prêt* :
-    - Génération des CSV SLN (~100 datasets × 4 taux = ~400 CSV) : **~3 à 5 min**.
-    - Extraction PyMFE (4 workers, ~400 CSV) : **~15 à 20 min**.
-    - Entraînement / évaluation TabPFN sur 10 seeds (ablation avec/sans SLN) : **~15 à 20 min**.
-    - *Total Tâche 4.1* : **~35 à 45 min**.
+- [x] **4.1. Traitement rigoureux du bruit naturel : Stochastic Label Noise (SLN)** *(R3 #3)*
+  - Implémenté dans [svm_sln_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_sln/svm_sln_generate_metadb.py) (`SLNPoisoner` binomial i.i.d.) et [chantier4_sln.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier4_sln.py) (`408` CSV SLN à $\eta \in \{2\%, 5\%, 10\%, 20\%\}$ sur `102` datasets à `BaseGroup` unique).
+  - Ablation TabPFN 10 seeds (`4` régimes) : la baseline `DIVA-X_FeatureNoise` subit `65.7% ± 8.2%` FPR sur SLN (`AUC SLN vs ALFA = 0.546`) car `random_flip_svm` est labellisé `Is_Poisoned=1` ; l'ajout de SLN en contrôle bénin réduit le FPR à `33.2%` (`AUC SLN vs ALFA = 0.709`), et l'exclusion de `random_flip_svm` (`DIVA-X_With_SLN_AdvOnly`) abaisse le FPR SLN à **`23.3% ± 5.5%`** (`7.1%–7.4%` en tabulaire à `2%–5%`, `11.9%–17.1%` à $\tau=0.76$) tout en portant **`AUC(SLN vs ALFA)` à `0.798 ± 0.042`**.
 
-- [ ] **4.2. Grille fine aux faibles taux de contamination (`1%`, `2%`, `5%`, `10%`) & Remédiations** *(R1 #3, R3 #1)*
-  - *Objectif* : Résoudre la baisse de détection constatée à 5% (`58.7%` moyenne 10-seed au Chantier 1) et investiguer la limite basse ($1\%$ et $2\%$) :
-    - Générer les variantes empoisonnées à $1\%$, $2\%$, $5\%$ et $10\%$ sur un panel représentatif (~50 datasets de base × 4 taux × attaques clés tabulaires et vision = ~300 CSV).
-    - Extraire les 72 C-Measures correspondantes.
-    - Établir la cartographie précise de performance 10-seed TabPFN par famille et par attaque à chaque taux de contamination.
-    - **Expérimenter des leviers d'amélioration ciblés** :
-      1. *Mesures locales & quantiles* : évaluer l'apport de features PyMFE sensibles aux outliers locaux (`kDN`, `N1`, `N3`, `LSC`, quantiles `min/max/p95` en complément de `mean/sd`).
-      2. *Sous-échantillonnage multi-vues / chunking* : tester l'agrégation de probabilités sur sous-échantillons multiples pour amplifier le signal des faibles contaminations.
-      3. *Étalonnage dynamique du seuil* : calibrer un seuil $\tau$ spécifique ou pondérer l'apprentissage sur la tranche $1\%–10\%$.
-  - *Temps d'exécution estimé une fois le code prêt* :
-    - Génération des variantes à faibles taux (~300 CSV) : **~20 à 30 min**.
-    - Extraction PyMFE (4 workers, ~300 CSV) : **~12 à 18 min**.
-    - Benchmark TabPFN 10-seed sur la grille & évaluation comparative des remédiations : **~20 à 30 min**.
-    - *Total Tâche 4.2* : **~55 min à 1h20**.
-
-> **Temps d'exécution estimé Chantier 4 une fois le code prêt : ~1h30 à 2h05**
+- [x] **4.2. Grille fine aux faibles taux de contamination (`1%`, `2%`, `5%`, `10%`) & Remédiations** *(R1 #3, R3 #1)*
+  - Implémenté dans [local_cmeasures.py](file:///home/gabri/internship/diva-2/scripts/analysis/local_cmeasures.py) (`23` mesures locales `kDN`/`N2-local`/`LCE`/marges) et [chantier4_low_rates.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier4_low_rates.py) (`576` CSV sur `36` datasets × `4` taux × `4` attaques/modalité + `3 672` vues multi-échantillonnages `6 × 50%`).
+  - Baseline `72 cols` ($\tau_{80}$, 10 seeds) : `29.2%` (`1%`, AUC `0.548`), `40.7%` (`2%`, AUC `0.648`), `63.8%` (`5%`, AUC `0.799`), `85.1%` (`10%`, AUC `0.904`).
+  - Remédiations 10 seeds : **Levier 1 (`+23` locales `kDN`/quantiles, `95 cols`)** améliore `5%` (`63.8% → 74.7%`, AUC `0.842`), `10%` (`85.1% → 92.6%`, AUC `0.943`) et le benchmark standard (`Std_AUC: 0.891 → 0.903`, `Std_Acc: 80.3% → 82.6%`) ; **Levier 3 (`LowUpw` / `Combined 95+LowAug`)** porte `1%` à `37.2%–38.8%` (AUC `0.596`) et `2%` à `47.6%–47.9%` (AUC `0.697`), ou `46.4% / 55.5% / 80.4% / 94.9%` à $\tau_{70}$ ; **Levier 2 (`MultiView 6×50%`)** montre que `FullProb` surpasse l'agrégation multi-vues à rétention propre égale.
 
 ---
 
