@@ -50,7 +50,8 @@ def sync_filesystem_to_metadb(db_path, folders_to_scan, workers=None):
     in the metadatabase. It extracts their metadata from the path, computes their 
     C-Measures in batches, and progressively appends them to the DB.
     """
-    batch_size = workers*4
+    effective_workers = workers if workers is not None else max(1, (os.cpu_count() or 2) // 2)
+    batch_size = effective_workers * 4
     existing_paths = set()
     if os.path.exists(db_path):
         try:
@@ -98,8 +99,9 @@ def sync_filesystem_to_metadb(db_path, folders_to_scan, workers=None):
         parent_dir = path_obj.parent.name
         
         if "clean_data" in f:
+            clean_data_name = stem[:-len("_clean")] if stem.endswith("_clean") else stem
             metadata_list.append({
-                "Data": stem.replace("_clean", ""), 
+                "Data": clean_data_name, 
                 "Path": f,
                 "Method": "clean",
                 "Rate": 0.0,
@@ -113,10 +115,19 @@ def sync_filesystem_to_metadb(db_path, folders_to_scan, workers=None):
                 base_without_rate = stem[:rate_match.start()]
                 
                 dataname = base_without_rate
-                for method_variant in [method, method.replace("_svm", ""), method.replace("_", "")]:
+                method_suffixes = [
+                    method,
+                    method.replace("_svm", ""),
+                    method.replace("_", ""),
+                    "randomlabelflip_svm",
+                    "featurenoiseinjection_svm",
+                ]
+                for method_variant in dict.fromkeys(method_suffixes):
                     if dataname.endswith(f"_{method_variant}"):
                         dataname = dataname[:-(len(method_variant)+1)]
                         break
+                if dataname.endswith("_clean"):
+                    dataname = dataname[:-len("_clean")]
                         
                 metadata_list.append({
                     "Data": dataname,
@@ -147,7 +158,7 @@ def sync_filesystem_to_metadb(db_path, folders_to_scan, workers=None):
         logger.info(f"Processing batch {current_batch_num}/{total_batches} ({len(batch_meta)} files)...")
         
         # Compute measures for this specific chunk
-        cmeasures_df = compute_cmeasures(paths_to_compute, workers=workers, db_path=db_path)
+        cmeasures_df = compute_cmeasures(paths_to_compute, workers=effective_workers, db_path=db_path)
         
         # Append immediately to DB
         if not cmeasures_df.empty:
