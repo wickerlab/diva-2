@@ -157,8 +157,10 @@ Ce chantier comble les deux réserves expérimentales majeures des reviewers : l
 - [ ] **Corriger le bug `rate == 0` dans [svm_randomlabelflip_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_randomlabelflip/svm_randomlabelflip_generate_metadb.py#L33-L35)** :
   - Si `rate == 0`, le `continue` saute `path_poison_data_list.append(path_poison_data)` à la ligne 48.
 - [ ] **Mettre à jour [generate_data_folder.py](file:///home/gabri/internship/diva-2/generate_data_folder.py)** :
-  - Aligner `MODALITY_CONFIG` avec la liste exacte des méthodes documentées (vérifier `bullseye_polytope`, `svm_biggio`, `svm_falfa` qui sont dans `scripts/poisoner/` mais non utilisés dans `meta_db_universal.csv`).
-  - Corriger le log final (`"900 Datasets"` vs `250 + 250 + 467 = 967`).
+  - Vérifier s'il faut intégrer `bullseye_polytope`, `svm_biggio`, `svm_falfa` (présents dans `scripts/poisoner/` mais absents de `meta_db_universal.csv`) dans `MODALITY_CONFIG` *(les noms `poissvm_svm`, `learning_to_confuse` et le log de comptage ont déjà été alignés)*.
+- [ ] **Décider de la stratégie pour `witches_brew` et `learning_to_confuse` (efficacité aval quasi nulle dans la MetaDB)** :
+  - *Constat* : Bien que physiquement différents du `clean` (`0/60` identiques), leur impact aval est quasi nul (`witches_brew` : `0.0%–1.1%` drop RBF-SVM, `2.3%–5.3%` `ASR_Flipped` sur tête linéaire gelée, `24%–57%` détection ; `learning_to_confuse` : `0.4%–1.3%` drop RBF-SVM, `35%–48%` détection).
+  - *Action (à discuter)* : Décider si l'on renforce ces deux attaques (ex. surrogate MLP/non-gelé, budget $\epsilon$ / itérations accrus) puis régénère la MetaDB, ou si on les conserve en les documentant explicitement dans le manuscrit comme attaques faibles sous-optimales en espace figé.
 - [ ] **Tester et valider les résultats de `poc_subsample.py`** :
   - Ajouter la gestion d'arguments CLI (`--rate`, `--methods`, `--chunk_size`, `--agg {mean_prob,majority_vote}`), ré-exécuter et archiver les résultats dans `results/`.
 - [ ] **Créer une suite de tests unitaires (`tests/`)** :
