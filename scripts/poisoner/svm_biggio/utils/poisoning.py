@@ -209,20 +209,36 @@ class PoisoningAttackSVM(PoisoningAttackWhiteBox):
 
         assert support_labels.shape == (num_support, 1)
         qss = art_model.q_submatrix(support_vectors, support_vectors)
-        qss_inv = np.linalg.inv(qss + np.random.uniform(0, 0.01 * np.min(qss) + tol, (num_support, num_support)))
-        zeta = np.matmul(qss_inv, support_labels)
-        zeta = np.matmul(support_labels.T, zeta)
+        qss_reg = qss + np.random.uniform(0, 0.01 * np.min(qss) + tol, (num_support, num_support))
+        try:
+            qss_inv = np.linalg.inv(qss_reg)
+        except np.linalg.LinAlgError:
+            qss_inv = np.linalg.pinv(qss_reg)
         nu_k = np.matmul(qss_inv, support_labels)
-        for x_k, y_k in zip(self.x_val, self.y_val):
-            y_k = 2 * np.expand_dims(np.argmax(y_k), axis=0) - 1
+        zeta = float(np.matmul(support_labels.T, nu_k)[0, 0])
+        if abs(zeta) < 1e-12:
+            return grad
 
-            q_ks = art_model.q_submatrix(np.array([x_k]), support_vectors)
-            m_k = (1.0 / zeta) * np.matmul(q_ks, zeta * qss_inv - np.matmul(nu_k, nu_k.T)) + np.matmul(y_k, nu_k.T)
-            d_q_sc = np.fromfunction(
-                lambda i: art_model._get_kernel_gradient_sv(i, attack_point),
-                (len(support_vectors),),
-                dtype=int,
+        # Fast vectorized path for linear kernel (exact equivalence with loop below)
+        if getattr(model, "kernel", None) == "linear":
+            y_val_s = np.where(np.argmax(self.y_val, axis=1) == 0, -1, 1)[:, None]
+            q_val_s = art_model.q_submatrix(self.x_val, support_vectors)
+            m_all = (1.0 / zeta) * np.matmul(q_val_s, zeta * qss_inv - np.matmul(nu_k, nu_k.T)) + np.matmul(
+                y_val_s, nu_k.T
             )
+            return np.sum((np.matmul(m_all, support_vectors) + self.x_val) * alpha_c, axis=0, keepdims=True)
+
+        # General kernel path: precompute d_q_sc outside x_val loop since it is independent of x_k
+        d_q_sc = np.fromfunction(
+            lambda i: art_model._get_kernel_gradient_sv(i, attack_point),
+            (len(support_vectors),),
+            dtype=int,
+        )
+        q_val_s = art_model.q_submatrix(self.x_val, support_vectors)
+        for idx_val, (x_k, y_k) in enumerate(zip(self.x_val, self.y_val)):
+            y_k = 2 * np.expand_dims(np.argmax(y_k), axis=0) - 1
+            q_ks = q_val_s[idx_val : idx_val + 1]
+            m_k = (1.0 / zeta) * np.matmul(q_ks, zeta * qss_inv - np.matmul(nu_k, nu_k.T)) + np.matmul(y_k, nu_k.T)
             d_q_kc = art_model._kernel_grad(x_k, attack_point)
             grad += (np.matmul(m_k, d_q_sc) + d_q_kc) * alpha_c
 

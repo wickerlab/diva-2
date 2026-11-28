@@ -468,17 +468,9 @@ class ScikitlearnClassifierSVC():
         :param cols: The column vectors.
         :return: A submatrix of Q.
         """
-        submatrix_shape = (rows.shape[0], cols.shape[0])
-        y_row = self.model.predict(rows)
-        y_col = self.model.predict(cols)
-        y_row[y_row == 0] = -1
-        y_col[y_col == 0] = -1
-        q_rc = np.zeros(submatrix_shape)
-        for row in range(q_rc.shape[0]):
-            for col in range(q_rc.shape[1]):
-                q_rc[row][col] = self._kernel([rows[row]], [cols[col]])[0][0] * y_row[row] * y_col[col]
-
-        return q_rc
+        y_row = np.where(self.model.predict(rows) == 0, -1, 1)
+        y_col = np.where(self.model.predict(cols) == 0, -1, 1)
+        return self._kernel(rows, cols) * np.outer(y_row, y_col)
 
     def predict(self, x: np.ndarray, **kwargs) -> np.ndarray:
         """
