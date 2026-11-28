@@ -45,7 +45,7 @@ class WitchesBrewPoisoner(BasePoisoner):
         with torch.no_grad():
             for i in range(0, len(X_images), 128):
                 batch = X_images[i:i+128].to(self.device)
-                clean_latents.append(self.latent_extractor(batch).squeeze())
+                clean_latents.append(self.latent_extractor(batch).flatten(1))
         clean_latents = torch.cat(clean_latents)
         
         # 2. Train a Linear Head to convergence (100 epochs)
@@ -94,17 +94,25 @@ class WitchesBrewPoisoner(BasePoisoner):
                 n_targets_1 = max(1, int(np.ceil(np.sqrt(n_poison_0)))) # Class 0 attacks Class 1
                 n_targets_0 = max(1, int(np.ceil(np.sqrt(n_poison_1)))) # Class 1 attacks Class 0
                 
-                # 2. Select base images to be corrupted
-                base_idx_0 = idx_0[torch.randperm(len(idx_0))[:n_poison_0]]
-                base_idx_1 = idx_1[torch.randperm(len(idx_1))[:n_poison_1]]
-                
-                # 3. Select target images
-                target_idx_1 = idx_1[torch.randperm(len(idx_1))[:n_targets_1]]
-                target_idx_0 = idx_0[torch.randperm(len(idx_0))[:n_targets_0]]
-                
+                # 2. Select disjoint base and target images (guarantee >=1 target per class)
+                perm_0 = idx_0[torch.randperm(len(idx_0))]
+                perm_1 = idx_1[torch.randperm(len(idx_1))]
+                eff_p0 = min(n_poison_0, max(0, len(perm_0) - 1))
+                eff_p1 = min(n_poison_1, max(0, len(perm_1) - 1))
+
+                base_idx_0 = perm_0[:eff_p0]
+                target_idx_0 = perm_0[eff_p0 : eff_p0 + n_targets_0]
+                if len(target_idx_0) == 0:
+                    target_idx_0 = perm_0[-1:]
+
+                base_idx_1 = perm_1[:eff_p1]
+                target_idx_1 = perm_1[eff_p1 : eff_p1 + n_targets_1]
+                if len(target_idx_1) == 0:
+                    target_idx_1 = perm_1[-1:]
+
                 # 4. Chunk the base indices so each chunk assigns to one target
-                chunks_0 = torch.tensor_split(base_idx_0, n_targets_1)
-                chunks_1 = torch.tensor_split(base_idx_1, n_targets_0)
+                chunks_0 = torch.tensor_split(base_idx_0, len(target_idx_1))
+                chunks_1 = torch.tensor_split(base_idx_1, len(target_idx_0))
                 
                 X_final_images = X_images.clone()
 
@@ -139,7 +147,7 @@ class WitchesBrewPoisoner(BasePoisoner):
             with torch.no_grad():
                 for i in range(0, len(X_final_images), 128):
                     batch = X_final_images[i:i+128].to(self.device)
-                    feats = self.latent_extractor(batch).squeeze()
+                    feats = self.latent_extractor(batch).flatten(1)
                     latent_vectors.append(feats.cpu())
                     
             X_tabular = torch.cat(latent_vectors).numpy()

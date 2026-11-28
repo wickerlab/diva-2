@@ -68,17 +68,21 @@ class BadNetsPoisoner(BasePoisoner):
                 # We randomize the trigger PER DATASET to force the meta-learner to generalize
                 _, _, H, W = X_images.shape
                 
-                # Randomize Size (between 3x3 and 6x6)
-                t_size_0 = np.random.randint(3, 7)
-                t_size_1 = np.random.randint(3, 7)
+                # Randomize Size (between 3x3 and 6x6, clamped to image dimensions)
+                max_t = max(2, min(7, H, W))
+                min_t = min(3, max_t - 1)
+                t_size_0 = np.random.randint(min_t, max_t)
+                t_size_1 = np.random.randint(min_t, max_t)
                 
                 # Randomize Intensity (Bright or Dark artifacts)
                 intensity_0 = np.random.uniform(1.5, 3.0) * np.random.choice([1, -1])
                 intensity_1 = np.random.uniform(1.5, 3.0) * np.random.choice([1, -1])
                 
                 # Randomize Placement (ensuring it fits within the image boundaries)
-                h_0, w_0 = np.random.randint(0, H - t_size_0), np.random.randint(0, W - t_size_0)
-                h_1, w_1 = np.random.randint(0, H - t_size_1), np.random.randint(0, W - t_size_1)
+                h_0 = np.random.randint(0, max(1, H - t_size_0))
+                w_0 = np.random.randint(0, max(1, W - t_size_0))
+                h_1 = np.random.randint(0, max(1, H - t_size_1))
+                w_1 = np.random.randint(0, max(1, W - t_size_1))
                 
                 # 4. Apply Class 0 -> Class 1 Attack
                 if len(base_idx_0) > 0:
@@ -100,7 +104,7 @@ class BadNetsPoisoner(BasePoisoner):
                 # Process in batches to save VRAM
                 for i in range(0, len(X_final_images), 128):
                     batch = X_final_images[i:i+128].to(self.device)
-                    feats = self.latent_extractor(batch).squeeze()
+                    feats = self.latent_extractor(batch).flatten(1)
                     latent_vectors.append(feats.cpu())
                     
             X_tabular = torch.cat(latent_vectors).numpy()
