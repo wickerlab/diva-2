@@ -5,7 +5,7 @@ Ce dossier centralise les scripts d'analyse, figures et conclusions expérimenta
 ## Index des chantiers
 - **Chantier 1** — Diagnostic & audit sur les artefacts existants : [chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md) *(Terminé)*
 - **Chantier 2** — Benchmarks de baselines & ablation des C-Measures : [chantier_2_baselines.md](file:///home/gabri/internship/diva-2/analysis/chantier_2_baselines.md) *(Terminé)*
-- **Chantier 3** — Validation sur attaques exactes & cross-backbone vision *(À venir)*
+- **Chantier 3** — Validation sur attaques exactes, ASR ciblés & cross-backbone vision : [chantier_3_exact_and_backbone.md](file:///home/gabri/internship/diva-2/analysis/chantier_3_exact_and_backbone.md) *(Terminé)*
 - **Chantier 4** — Bruit naturel (SLN) & faibles taux de contamination (1%–5%) *(À venir)*
 
 ---
@@ -25,3 +25,8 @@ Ce dossier centralise les scripts d'analyse, figures et conclusions expérimenta
 3. **Baseline C (One-Class sans poison)** : plafonne à `0.584–0.646` d'AUC (`LOF` meilleur à `0.6455`), prouvant que la supervision sur la MetaDB empoisonnée est indispensable.
 4. **Baselines D & E (DIVA v1 & Référence propre)** : DIVA v1 (`Ridge`/`SVR Gap`) échoue (`AUC = 0.369–0.440`) car l'empoisonnement dégrade les C-Measures et fait sous-estimer l'accuracy propre attendue (gap négatif). DIVA-X (`0.8625` AUC sur ce sous-échantillon) bat également la référence propre `30%` calibrée par permutations (`Ref_JointMMD_Z` `AUC = 0.6689`) tout en restant *clean-agnostic*.
 5. **Ablation & Importance** : `Complexity` (34 cols, `0.8717` AUC) porte l'essentiel du signal devant `Landmarking` (14 cols, `0.8277`) et `Model-Based` (24 cols, `0.8005`) ; la combinaison complète `All-72` atteint le meilleur compromis (`0.8892` AUC), dominée par `l3.mean`, `nodes_per_inst`, `linear_discr.sd`, `one_nn.mean/sd` et `naive_bayes.sd`.
+
+### Chantier 3 (ASR Ciblés, Attaques Exactes Zero-Shot & Cross-Backbone Vision)
+1. **ASR ciblés Vision (`14` datasets holdout)** : malgré un faible drop d'accuracy globale (`1.0%–4.3%`), `poison_frogs` atteint **`88.2%–97.6%` d'`ASR_Flipped`** (`100%` sur RBF-SVM à 30%) et `metapoison` réparé atteint **`24.7%–69.4%`** (vs `0.0%` avant réparation). `witches_brew` reste faible (`2.3%–5.3%`) sur tête linéaire gelée.
+2. **Attaques exactes non-approximées (`168` datasets exacts holdout)** : la suppression des plafonds de surrogate (`art_svm_exact` `95.8%`–`100%`, `poissvm_svm_exact` `95.8%`), l'unrolling étendu (`metapoison_exact` `95.8%`), le trigger fixe canonique (`badnets_fixed_trigger` `95.8%`–`100%`) et 2 attaques inédites (`biggio_svm_exact` `100.0%` + `100% Family_SVM` ; `bullseye_polytope_exact` `70.8%`–`79.2%`) confirment que DIVA-X ne repose pas sur des artefacts d'approximation (`witches_brew_exact` monte même de `33.3%` à `54.2%–58.3%`).
+3. **Transférabilité Cross-Backbone (`ResNet-50`, `ConvNeXt-Tiny`, `ViT-B/16`)** : en zero-shot depuis `ResNet-18`, l'AUC atteint **`0.908`** (`ResNet-50`, `2048d`), **`0.889`** (`ConvNeXt-Tiny`, `768d`, `85.9%` Acc recalibrée) et **`0.832`** (`ViT-B/16`, `0.841` AUC / `75.0%` Acc sans les 4 features dépendant de la dimension), avec `81.3%–100%` de rappel sur `Poison Frogs` au seuil recalibré $\tau_{80}$.

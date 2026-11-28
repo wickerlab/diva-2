@@ -67,54 +67,83 @@ Ces points affectent directement la validité du code expérimental et doivent �
 
 ## P1 — Nouvelles expériences indispensables (Critiques majeures R1, R2, R3)
 
-### 1. Benchmarks de Baselines & Études d'Ablation *(R1 #2, R2 #1, R3 #2)*
-Aucun papier ne peut être accepté sans comparaison quantitative. Créer un script/notebook dédié (`scripts/eval_baselines.py`) évalué sur les **mêmes 10 splits `GroupShuffleSplit`** *(implémenté et documenté dans [analysis/chantier_2_baselines.md](file:///home/gabri/internship/diva-2/analysis/chantier_2_baselines.md) ; à relancer après correction P0-bis)* :
-- [x] **Baseline A — Statistiques simples de dataset + TabPFN** *(suggestion explicite R2 & R3)* :
-  - Extraire des features statistiques basiques par dataset (`25` features dans [results/simple_stats_cache.csv](file:///home/gabri/internship/diva-2/results/simple_stats_cache.csv) via [scripts/analysis/extract_simple_stats.py](file:///home/gabri/internship/diva-2/scripts/analysis/extract_simple_stats.py)) et entraîner `TabPFNClassifier` (`0.780` AUC vs `0.889` DIVA-X ; `0.243` LOAO vs `0.643`).
-- [x] **Baseline B — Classifieurs alternatifs sur les 72 C-Measures** *(R1)* :
-  - Comparer TabPFN (`0.889` AUC) à `HistGradientBoosting` (`0.867`), `LightGBM` (`0.865`), `RandomForest` (`0.862`), `MLP` (`0.840`) et `LogisticRegression` (`0.793`) en AUC, temps fit/inférence et à rétention propre calibrée (~80% dans [analysis/chantier2_baseline_b_calibrated.csv](file:///home/gabri/internship/diva-2/analysis/chantier2_baseline_b_calibrated.csv)).
-- [x] **Baseline C — Détection d'anomalies non supervisée (Zero-Poison Training)** *(R1, R3)* :
-  - Entraîner `IsolationForest` (`0.584` AUC), `OneClassSVM` (`0.601`), `LocalOutlierFactor` (`0.646`) et `Mahalanobis` Ledoit-Wolf (`0.610`) **uniquement sur les C-Measures des datasets propres**.
-- [x] **Baseline D — Comparaison avec l'ancien DIVA (Clean-Accuracy Gap)** *(R3)* :
-  - Évalué sur `174` datasets test sans dépendre du cache corrompu (`Ridge` / `SVR` sur C-Measures propres vs accuracy empirique RBF-SVM) : `AUC = 0.369–0.440` contre `0.863` pour DIVA-X.
-- [x] **Baseline E — Méthode avec référence propre (Upper-bound favorable)** *(R3)* :
-  - Comparé DIVA-X (`0.863` AUC) à un sous-ensemble propre de référence `30%` via `1-NN`, `Wasserstein`, `MMD²` et `JointMMD_Z` calibré par permutations (`0.669` AUC).
-- [x] **Ablation sur les groupes de C-Measures** *(R1)* :
-  - Évalué séparément et par paires (`Complexity` `0.872` > `Landmarking` `0.828` > `Model-Based` `0.801` vs `All-72` `0.889`) + importance par permutation sur 10 seeds (`l3.mean`, `nodes_per_inst`, `linear_discr.sd`, `one_nn.mean/sd`, `naive_bayes.sd`).
+> **Organisation en Chantiers** : Les travaux de P1 sont structurés en 4 chantiers alignés avec [analysis/README.md](file:///home/gabri/internship/diva-2/analysis/README.md).  
+> Les **Chantiers 1, 2 et 3** sont terminés. Le **Chantier 4** constitue la **P1 restante** à exécuter après implémentation dans `scripts/`.
 
-### 2. Validation de l'efficacité réelle des attaques & Attaques exactes non-approximées *(R2 #2, R3 #1)*
-- [x] **Audit & Publication de l'efficacité des attaques (`acc_drop_cache.json` + ASR)** *(réalisé dans [scripts/analysis/chantier1_attack_effectiveness.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier1_attack_effectiveness.py) et [analysis/chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md))* :
-  - Audit complet de `data/acc_drop_cache.json` (anomalies détectées) et mesure en direct sur split propre (`LinSVM`, `RBF_SVM`, `MLP`) + **ASR** ciblé/backdoor (`Feature Collision` : `44%–95%` ASR ; `BadNets` : `43%–72%` ASR).
-  - *(À compléter au Chantier 3 : ASR pour `Poison Frogs`, `MetaPoison` réparé, `Witches' Brew`.)*
-- [ ] **Validation sur attaques exactes (non-approximées)** *(R2 #2, R3 #1)* :
-  - Sélectionner un sous-ensemble de ~20 à 50 datasets (tabulaires + vision) et générer des attaques **sans raccourcis d'approximation** :
-    - `ART SVM` / `PoisSVM` complets (sur tout le dataset d'entraînement sans cap à 50/200 points, avec gradient analytique ou `svm_biggio` exact),
-    - `MetaPoison` avec vrai unrolling multi-step (ou `Witches' Brew` / `Bullseye Polytope` complets),
-    - `BadNets` avec trigger fixe standard en plus du trigger dynamique.
-  - Évaluer le détecteur entraîné (sur les attaques approchées) en **zero-shot sur ces attaques exactes** pour prouver que DIVA-X ne détecte pas de simples artefacts d'approximation !
+### Synthèse des temps d'exécution estimés (P1 restante, une fois le code prêt)
 
-### 3. Amélioration et analyse aux faibles taux de contamination (1% – 5%) *(R1 #3, R3 #1)*
-- [ ] **Étendre la grille vers les faibles taux réalistes (`1%`, `2%`, `5%`, `10%`)** :
-  - Le drop à `5%` (`58.7%` en moyenne 10-seed) est une critique majeure de R1 et R3.
-  - Analyser la performance à `5%` **par famille et par attaque** (identifier quelles attaques tirent la moyenne vers le bas à `5%`).
-  - Tester des pistes d'amélioration pour les faibles taux :
-    - Ajout de mesures locales/topologiques sensibles aux points isolés ou outliers (`kDN`, `N1`, `N3`, `LSC`, quantiles `min/max/p95` en plus de `mean/sd` dans `pymfe`),
-    - Entraînement pondéré ou sur-échantillonnage des faibles taux (`1%–10%`) dans la `MetaDB`,
-    - Détection via **sous-échantillonnage multi-vues / bootstrap** (même sur datasets moyens) ou calibrage du seuil $\tau$ spécifique aux faibles taux.
+| Chantier | Tâches incluses | Charge GPU / CPU | Nombre de datasets / runs | Temps d'exécution estimé |
+| :--- | :--- | :--- | :--- | :--- |
+| **Chantier 4**<br>Bruit naturel (SLN) & Faibles taux (1%–5%) | 4.1 Stochastic Label Noise (SLN) + ablation<br>4.2 Grille 1%–5% + remédiations (topologie / seuils) | CPU multi-processus (PyMFE) + GPU/CPU (TabPFN 10 seeds) | ~400 CSV SLN + ~300 CSV faibles taux + 2 ablations 10 seeds TabPFN | **~1h30 à 2h05** |
+| **Total P1 restante** | **Chantier 4 complet** | **Hybride GPU / CPU multi-threads** | **~700 datasets / variantes générées + benchmarks** | **~1h30 à 2h05** |
 
-### 4. Traitement rigoureux du bruit naturel (SLN vs Feature Noise) *(R3 #3)*
-- [ ] **Évaluer le comportement face au vrai Stochastic Label Noise (SLN)** :
-  - Générer des variantes propres avec SLN réel à différents taux ($2\%, 5\%, 10\%, 20\%$) en plus du `feature_noise_svm` (qui varie `noise_scale` au-delà de `0.05` pour ne pas être trivial).
-  - Réaliser une **ablation dédiée** : modèle entraîné *avec* contrôle bruité (`clean`) vs *sans* contrôle bruité (`clean`), et mesurer le taux de faux positifs (FPR) sur des datasets bruités propres.
-  - Expliquer clairement la distinction conceptuelle entre *bruit aléatoire uniforme* et *label flipping adversarial ciblé* (`ALFA`), notamment pourquoi `random_flip_svm` à fort taux reste proche du SLN et comment le détecteur réagit selon le taux.
+---
 
-### 5. Analyse approfondie des résultats Zero-Day / OOD & Explicabilité *(R2 #3, R3 #4)*
-- [x] **Comprendre et expliquer les échecs Zero-Day** *(réalisé dans [scripts/analysis/chantier1_diagnostic.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier1_diagnostic.py) et [analysis/chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md))* :
-  - `ALFA SVM` (`0.52` LOAO, `26.3%` multiclasse) : flips près de l'hyperplan SVM (`L2 = 4.64` tabulaire) sans explosion de `leaves_homo`, contre `random_flip_svm` (`leaves_homo.sd +11.80`, `L2 = 19.21`).
-  - `Feature Collision` (`0.00%` intra-famille, `72.8%` vers `Family_SVM`) : seule attaque tabulaire de `Clean_Label` et profil de shifts isomorphe à `Family_SVM` ; LOFO Vision (`0.096–0.211`) causé par la séparation géométrique des îlots `Vision`/`OpenML`/`Synthetic`.
-  - Visualisations PCA / t-SNE / heatmap des shifts sauvegardées dans [analysis/figures/](file:///home/gabri/internship/diva-2/analysis/figures).
-- [ ] **Tester l'effet du choix d'encodeur vision (`ResNet-18`)** *(R3 #5)* :
-  - Evaluer la transférabilité cross-backbone (ex. extraire les embeddings avec `ViT`, `CLIP` ou `ResNet-50` au lieu de `ResNet-18` sur un sous-ensemble) pour justifier ou nuancer la dépendance à `ResNet-18`.
+### [Terminé] Chantiers 1 & 2 — Baselines, Diagnostic & Ablations (R1, R2, R3)
+
+- [x] **Chantier 1 — Diagnostic des échecs, efficacité réelle des attaques & ASR préliminaire** *(R1 #3, R2 #2, R3 #1, R3 #4)*
+  - Documenté dans [analysis/chantier_1_diagnostic.md](file:///home/gabri/internship/diva-2/analysis/chantier_1_diagnostic.md) et scripts associés.
+  - Décomposition du drop à `5%` (`alfa_svm`, `random_flip_svm`, attaques vision faibles).
+  - Diagnostic géométrique de l'échec `ALFA SVM` (`L2 = 4.64` tabulaire vs `leaves_homo`), `Feature Collision` (isomorphe à `Family_SVM`) et LOFO Vision (îlots disjoints).
+  - Audit d'efficacité et ASR : `BadNets` (`43%–72%` ASR), `Feature Collision` (`44%–95%` ASR).
+- [x] **Chantier 2 — Benchmarks de Baselines (A–E) & Ablation des 72 C-Measures** *(R1 #2, R2 #1, R3 #2)*
+  - Documenté dans [analysis/chantier_2_baselines.md](file:///home/gabri/internship/diva-2/analysis/chantier_2_baselines.md) et [scripts/eval_baselines.py](file:///home/gabri/internship/diva-2/scripts/eval_baselines.py).
+  - Baseline A (Stats simples + TabPFN) : `0.780` AUC vs `0.889` DIVA-X (+10.9 pts).
+  - Baseline B (Classifieurs alternatifs) : TabPFN bat `HistGB` (`0.867`), `LightGBM` (`0.865`), `RF` (`0.862`), `MLP` (`0.840`), `LogReg` (`0.793`).
+  - Baseline C (One-Class non supervisé) : plafonne à `0.584–0.646` AUC.
+  - Baseline D (Ancien DIVA v1 Gap) : `0.369–0.440` AUC (échec du gap négatif).
+  - Baseline E (Référence propre 30% `JointMMD_Z`) : `0.669` AUC vs `0.863` DIVA-X.
+  - Ablation groupes C-Measures : `Complexity` (`0.872`) > `Landmarking` (`0.828`) > `Model-Based` (`0.801`) ; `All-72` optimal (`0.889`).
+
+---
+
+### [Terminé] Chantier 3 — Attaques exactes (non-approximées), ASR complémentaires & Cross-Backbone Vision *(R2 #2, R3 #1, R3 #5)*
+
+Documenté dans [analysis/chantier_3_exact_and_backbone.md](file:///home/gabri/internship/diva-2/analysis/chantier_3_exact_and_backbone.md).
+
+- [x] **3.1. ASR complémentaires & validation d'efficacité sur split propre** *(R2 #2, R3 #1)*
+  - Réalisé dans [scripts/analysis/chantier3_asr.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier3_asr.py) sur 14 datasets Vision holdout (`Seed 42`) : `poison_frogs` **`88.2%–97.6%` `ASR_Flipped`** (`100%` RBF-SVM à 30%), `metapoison` réparé **`24.7%–69.4%`** (vs `0.0%` avant P0-bis), `witches_brew` `2.3%–5.3%` sur tête linéaire gelée.
+- [x] **3.2. Validation sur attaques exactes non-approximées (Évaluation Zero-Shot)** *(R2 #2, R3 #1)*
+  - Réalisé dans [scripts/analysis/chantier3_exact_attacks.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier3_exact_attacks.py) sur 168 datasets exacts (`24` holdout Seed 42) : `art_svm_exact` (`95.8%–100%`), `poissvm_svm_exact` (`95.8%`), `biggio_svm_exact` inédit (`100.0%`, `100% Family_SVM`), `metapoison_exact` (`95.8%`), `badnets_fixed_trigger` (`95.8%–100%`), `bullseye_polytope_exact` inédit (`70.8%–79.2%`), `witches_brew_exact` (`54.2%–58.3%`).
+- [x] **3.3. Transférabilité cross-backbone Vision (Effet du choix d'encodeur)** *(R3 #5)*
+  - Réalisé dans [scripts/analysis/chantier3_cross_backbone.py](file:///home/gabri/internship/diva-2/scripts/analysis/chantier3_cross_backbone.py) (`ResNet-18`, `ResNet-50`, `ConvNeXt-Tiny`, `ViT-B/16`) : transfert zero-shot AUC **`0.908`** (`ResNet-50`), **`0.889`** (`ConvNeXt-Tiny`, `85.9%` Acc recalibrée) et **`0.832`** (`ViT-B/16`, `0.841` AUC / `75.0%` Acc sans `t2/t3/t4/nodes_per_attr`).
+
+---
+
+### [À faire] Chantier 4 — Bruit naturel (SLN vs Feature Noise) & Résilience aux faibles taux (1%–5%) *(R1 #3, R3 #1, R3 #3)*
+
+Ce chantier comble les deux réserves expérimentales majeures des reviewers : la robustesse face au bruit stochastique de labels et l'amélioration de la détection à 1%–5%.
+
+- [ ] **4.1. Traitement rigoureux du bruit naturel : Stochastic Label Noise (SLN)** *(R3 #3)*
+  - *Objectif* : Valider expérimentalement la séparation entre bruit naturel de labels et attaques contradictoires :
+    - Implémenter un générateur de vrai **Stochastic Label Noise (SLN)** par inversion binomiale uniforme de labels aux taux $\eta \in \{2\%, 5\%, 10\%, 20\%\}$ sur un ensemble de ~100 datasets propres tabulaires et vision.
+    - Extraire les 72 C-Measures de ces variantes bruitées via `scripts/cmeasures.py`.
+    - **Ablation dédiée TabPFN (10 seeds)** :
+      1. Modèle entraîné *avec* contrôle bruité SLN étiqueté `clean` ($y=0$),
+      2. Modèle entraîné *sans* contrôle bruité (datasets purs uniquement).
+    - Mesurer le taux de faux positifs (FPR) sur données bruitées et vérifier que DIVA-X distingue le SLN non corrélé des attaques contradictoires optimisées (`ALFA SVM`, `random_flip_svm`).
+  - *Temps d'exécution estimé une fois le code prêt* :
+    - Génération des CSV SLN (~100 datasets × 4 taux = ~400 CSV) : **~3 à 5 min**.
+    - Extraction PyMFE (4 workers, ~400 CSV) : **~15 à 20 min**.
+    - Entraînement / évaluation TabPFN sur 10 seeds (ablation avec/sans SLN) : **~15 à 20 min**.
+    - *Total Tâche 4.1* : **~35 à 45 min**.
+
+- [ ] **4.2. Grille fine aux faibles taux de contamination (`1%`, `2%`, `5%`, `10%`) & Remédiations** *(R1 #3, R3 #1)*
+  - *Objectif* : Résoudre la baisse de détection constatée à 5% (`58.7%` moyenne 10-seed au Chantier 1) et investiguer la limite basse ($1\%$ et $2\%$) :
+    - Générer les variantes empoisonnées à $1\%$, $2\%$, $5\%$ et $10\%$ sur un panel représentatif (~50 datasets de base × 4 taux × attaques clés tabulaires et vision = ~300 CSV).
+    - Extraire les 72 C-Measures correspondantes.
+    - Établir la cartographie précise de performance 10-seed TabPFN par famille et par attaque à chaque taux de contamination.
+    - **Expérimenter des leviers d'amélioration ciblés** :
+      1. *Mesures locales & quantiles* : évaluer l'apport de features PyMFE sensibles aux outliers locaux (`kDN`, `N1`, `N3`, `LSC`, quantiles `min/max/p95` en complément de `mean/sd`).
+      2. *Sous-échantillonnage multi-vues / chunking* : tester l'agrégation de probabilités sur sous-échantillons multiples pour amplifier le signal des faibles contaminations.
+      3. *Étalonnage dynamique du seuil* : calibrer un seuil $\tau$ spécifique ou pondérer l'apprentissage sur la tranche $1\%–10\%$.
+  - *Temps d'exécution estimé une fois le code prêt* :
+    - Génération des variantes à faibles taux (~300 CSV) : **~20 à 30 min**.
+    - Extraction PyMFE (4 workers, ~300 CSV) : **~12 à 18 min**.
+    - Benchmark TabPFN 10-seed sur la grille & évaluation comparative des remédiations : **~20 à 30 min**.
+    - *Total Tâche 4.2* : **~55 min à 1h20**.
+
+> **Temps d'exécution estimé Chantier 4 une fois le code prêt : ~1h30 à 2h05**
 
 ---
 
