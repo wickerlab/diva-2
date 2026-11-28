@@ -49,10 +49,10 @@ class TaskModality(str, Enum):
 
 MODALITY_CONFIG = {
     TaskModality.TABULAR_BINARY: {
-        "valid_poisoners": ["alfa_svm", "feature_noise_svm", "random_flip_svm", "feature_collision", "art_svm","pois_svm"]
+        "valid_poisoners": ["alfa_svm", "feature_noise_svm", "random_flip_svm", "feature_collision", "art_svm", "poissvm_svm"]
     },
     TaskModality.IMAGE_BINARY: {
-        "valid_poisoners": ["badnets", "autoencoder", "metapoison", "witches_brew", "poison_frogs", "random_flip_svm", "alfa_svm", "feature_noise_svm"] 
+        "valid_poisoners": ["badnets", "learning_to_confuse", "metapoison", "witches_brew", "poison_frogs", "random_flip_svm", "alfa_svm", "feature_noise_svm"] 
     }
 }
 
@@ -66,8 +66,11 @@ POISONER_MAP = {
     "poison_frogs": PoisonFrogsPoisoner,
     "bullseye_polytope": BullseyePolytopePoisoner,
     "badnets": BadNetsPoisoner,
-    "autoencoder": AutoEncoderPoisoner,
+    "learning_to_confuse": AutoEncoderPoisoner,
     "metapoison": MetaPoisonPoisoner,
+    "poissvm_svm": PoisSVMPoisoner,
+    # Backward-compatible aliases
+    "autoencoder": AutoEncoderPoisoner,
     "pois_svm": PoisSVMPoisoner,
 }
 
@@ -129,7 +132,7 @@ def generate_synthetic_data(n_sets, folder):
 def apply_attacks_to_files(files, modality, n_attacks=4, base_folder="data"):
     """
     Randomly selects and applies n_attacks (method, rate) to a list of clean files.
-    Executes the attacks for a single dataset in parallel.
+    Dispatches attacks sequentially per dataset (poisoners use internal parallelism).
     """
     config = MODALITY_CONFIG[modality]
     valid_methods = config["valid_poisoners"]
@@ -216,8 +219,9 @@ def main():
         base_folder=base_folder
     )
     
+    total_generated = len(synthetic_files) + len(openml_files) + len(hf_files)
     logger.info("=====================================================")
-    logger.info("✅ Generation Phase Complete: 900 Datasets Generated & Poisoned.")
+    logger.info(f"✅ Generation Phase Complete: {total_generated} Datasets Generated & Poisoned.")
     logger.info("=====================================================")
 
 if __name__ == "__main__":
