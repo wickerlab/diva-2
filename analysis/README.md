@@ -7,6 +7,7 @@ Ce dossier centralise les scripts d'analyse, figures et conclusions expérimenta
 - **Chantier 2** — Benchmarks de baselines & ablation des C-Measures : [chantier_2_baselines.md](file:///home/gabri/internship/diva-2/analysis/chantier_2_baselines.md) *(Terminé)*
 - **Chantier 3** — Validation sur attaques exactes, ASR ciblés & cross-backbone vision : [chantier_3_exact_and_backbone.md](file:///home/gabri/internship/diva-2/analysis/chantier_3_exact_and_backbone.md) *(Terminé)*
 - **Chantier 4** — Bruit naturel (SLN) & faibles taux de contamination (1%–10%) : [chantier_4_sln_and_low_rates.md](file:///home/gabri/internship/diva-2/analysis/chantier_4_sln_and_low_rates.md) *(Terminé)*
+- **Chantier 7** — Renforcement Vision (`witches_brew` & `learning_to_confuse`) : [chantier_7_vision_upgrade.md](file:///home/gabri/internship/diva-2/analysis/chantier_7_vision_upgrade.md) *(Terminé)*
 
 ---
 

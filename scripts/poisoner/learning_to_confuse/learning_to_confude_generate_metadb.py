@@ -1,6 +1,8 @@
 import os
+import hashlib
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
 import torchvision.models as models
 import numpy as np
@@ -13,14 +15,13 @@ from scripts.utils.utils import to_csv
 class ResidualAE(nn.Module):
     def __init__(self):
         super(ResidualAE, self).__init__()
-        # No MaxPool! We preserve spatial resolution to keep it sharp and fast.
+        # Preserve spatial resolution without pooling bottlenecks
         self.net = nn.Sequential(
-            nn.Conv2d(3, 16, kernel_size=3, padding=1),
+            nn.Conv2d(3, 64, kernel_size=3, padding=1),
             nn.ReLU(),
-            nn.Conv2d(16, 16, kernel_size=3, padding=1),
+            nn.Conv2d(64, 64, kernel_size=3, padding=1),
             nn.ReLU(),
-            nn.Conv2d(16, 3, kernel_size=3, padding=1),
-            nn.Tanh() # Binds output between -1 and 1
+            nn.Conv2d(64, 3, kernel_size=3, padding=1),
         )
 
     def forward(self, x):
@@ -43,9 +44,9 @@ class AutoEncoderPoisoner(BasePoisoner):
         self.resnet = models.resnet18(weights=models.ResNet18_Weights.DEFAULT).to(self.device)
         self.latent_extractor = torch.nn.Sequential(*(list(self.resnet.children())[:-1])).eval()
 
-    def apply_poisoning(self, file_path, advx_range):
+    def apply_poisoning(self, file_path, advx_range, overwrite=False):
         pt_file_path = file_path.replace("clean_data", "raw_images").replace("_clean.csv", ".pt")
-        data = torch.load(pt_file_path)
+        data = torch.load(pt_file_path, weights_only=False)
         
         X_images = data["X"]
         y_labels = data["y"]
@@ -58,30 +59,38 @@ class AutoEncoderPoisoner(BasePoisoner):
         metadata_list = []
 
         # ---------------------------------------------------------
-        # PRE-TRAINING: The Victim Surrogate Model
+        # PRE-TRAINING: 2-Layer MLP Victim Surrogate & Normalized Latents
         # ---------------------------------------------------------
-        self.logger.info(f"     Pre-training Surrogate Linear Head for {dataname}...")
+        self.logger.info(f"     Pre-training 2-Layer MLP Surrogate Head for {dataname}...")
         clean_latents = []
         with torch.no_grad():
             for i in range(0, len(X_images), 128):
                 batch = X_images[i:i+128].to(self.device)
-                # FIX: Use flatten(1) instead of squeeze()
                 clean_latents.append(self.latent_extractor(batch).flatten(1)) 
         clean_latents = torch.cat(clean_latents)
+        clean_norm = F.normalize(clean_latents, p=2, dim=1)
         
-        linear_head = nn.Linear(512, 2).to(self.device)
-        optimizer_surrogate = optim.Adam(linear_head.parameters(), lr=0.01)
+        head_seed = int(hashlib.md5(f"{dataname}_learning_to_confuse_head".encode("utf-8")).hexdigest()[:8], 16)
+        fork_devices = [self.device] if self.device.type == "cuda" else []
+        with torch.random.fork_rng(devices=fork_devices):
+            torch.manual_seed(head_seed)
+            mlp_head = nn.Sequential(
+                nn.Linear(512, 128),
+                nn.ReLU(),
+                nn.Linear(128, 2),
+            ).to(self.device)
+        optimizer_surrogate = optim.Adam(mlp_head.parameters(), lr=5e-3, weight_decay=1e-4)
         criterion_ce = nn.CrossEntropyLoss()
         
-        linear_head.train()
-        for _ in range(80): # Train surrogate quickly
+        mlp_head.train()
+        y_dev = y_labels.to(self.device)
+        for _ in range(150):
             optimizer_surrogate.zero_grad()
-            outputs = linear_head(clean_latents)
-            loss = criterion_ce(outputs, y_labels.to(self.device))
+            outputs = mlp_head(clean_latents)
+            loss = criterion_ce(outputs, y_dev)
             loss.backward()
             optimizer_surrogate.step()
-            
-        victim_model = nn.Sequential(self.latent_extractor, nn.Flatten(), linear_head).eval()
+        mlp_head.eval()
 
         # ---------------------------------------------------------
         # POISON GENERATION LOOP
@@ -89,7 +98,7 @@ class AutoEncoderPoisoner(BasePoisoner):
         for rate in advx_range:
             path_poison_data = f'{path_output_base}_learningtoconfuse_{rate:.2f}.csv'
             
-            if os.path.exists(path_poison_data):
+            if os.path.exists(path_poison_data) and not overwrite:
                 self.logger.info(f'     Rate {rate:.2f}: Already generated. Skipping.')
                 metadata_list.append({"Data": dataname, "Path": path_poison_data, "Method": self.name, "Rate": rate, "Is_Poisoned": 1 if rate > 0 else 0})
                 continue
@@ -101,105 +110,70 @@ class AutoEncoderPoisoner(BasePoisoner):
                 y_final = y_labels.clone()
             else:
                 self.logger.info(f'     Generating {rate * 100:.0f}% poison via Generative AutoEncoder...')
+                seed_hex = hashlib.md5(f"{dataname}_learning_to_confuse_{rate:.2f}".encode("utf-8")).hexdigest()
+                seed_val = int(seed_hex[:8], 16)
+                gen = torch.Generator().manual_seed(seed_val)
+                fork_devices = [self.device] if self.device.type == "cuda" else []
                 
                 # Split budget for Symmetric Attack
                 n_poison_0 = n_poison // 2
                 n_poison_1 = n_poison - n_poison_0
                 
-                base_idx_0 = idx_0[torch.randperm(len(idx_0))[:n_poison_0]]
-                base_idx_1 = idx_1[torch.randperm(len(idx_1))[:n_poison_1]]
+                base_idx_0 = idx_0[torch.randperm(len(idx_0), generator=gen)[:n_poison_0]]
+                base_idx_1 = idx_1[torch.randperm(len(idx_1), generator=gen)[:n_poison_1]]
                 
                 X_final_images = X_images.clone()
-                
-                # We use a balanced loss: 1.0 for visual similarity, 0.5 for adversarial confusion
-                criterion_mse = nn.MSELoss()
-                adv_weight = 0.5 
+                EPSILON = 0.28 # Normalized-space equivalent of 16/255 under ImageNet std
 
-                # --- TRAIN & GENERATE: Class 0 -> Confuse as Class 1 ---
-                # --- TRAIN & GENERATE: Class 0 -> Confuse as Class 1 ---
-                if len(base_idx_0) > 0:
-                    ae_0 = ResidualAE().to(self.device)
-                    opt_ae_0 = optim.Adam(ae_0.parameters(), lr=0.01) # Slightly higher LR for faster convergence
-                    b_images_0 = X_images[base_idx_0].to(self.device)
-                    target_labels_1 = torch.ones(len(b_images_0), dtype=torch.long, device=self.device)
-                    
-                    EPSILON = 0.15 # Strict bound on perturbation magnitude
-                    adv_weight = 1.0 
-                    
-                    ae_0.train()
-                    for epoch in range(100):
-                        opt_ae_0.zero_grad()
-                        
-                        # 1. Generate Noise and scale/clip it to be strictly stealthy
-                        raw_noise = ae_0(b_images_0)
-                        noise = torch.clamp(raw_noise, min=-EPSILON, max=EPSILON)
-                        
-                        # 2. Add noise to original image (Residual mapping)
-                        p_images = b_images_0 + noise
-                        
-                        # 3. New Loss: Minimize noise magnitude while maximizing confusion
-                        loss_recon = torch.mean(noise ** 2) 
-                        loss_adv = criterion_ce(victim_model(p_images), target_labels_1)
-                        
-                        loss = loss_recon + (adv_weight * loss_adv)
-                        loss.backward()
-                        opt_ae_0.step()
-                        
-                        # 4. EARLY STOPPING FOR SPEED
-                        if epoch % 5 == 0:
-                            with torch.no_grad():
-                                preds = victim_model(p_images).argmax(dim=1)
-                                success_rate = (preds == target_labels_1).float().mean()
-                                if success_rate > 0.95:
-                                    break # Stop training early if attack is already highly successful
-                        
-                    ae_0.eval()
-                    with torch.no_grad():
-                        final_noise = torch.clamp(ae_0(b_images_0), min=-EPSILON, max=EPSILON)
-                        X_final_images[base_idx_0] = (b_images_0 + final_noise).cpu()
+                def _optimize_class_confusion(base_idx, opp_idx, target_cls, seed_offset):
+                    if len(base_idx) == 0 or len(opp_idx) == 0:
+                        return
+                    with torch.random.fork_rng(devices=fork_devices):
+                        torch.manual_seed(seed_val + seed_offset)
+                        ae = ResidualAE().to(self.device)
+                    opt_ae = optim.Adam(ae.parameters(), lr=0.01)
+                    b_images = X_images[base_idx].to(self.device)
+                    target_labels = torch.full((len(b_images),), target_cls, dtype=torch.long, device=self.device)
+                    sim = clean_norm[base_idx.to(self.device)] @ clean_norm[opp_idx.to(self.device)].t()
+                    target_vecs = clean_norm[opp_idx.to(self.device)][sim.argmax(dim=1)].detach()
 
-                # --- TRAIN & GENERATE: Class 1 -> Confuse as Class 0 ---
-                if len(base_idx_1) > 0:
-                    ae_1 = ResidualAE().to(self.device)
-                    opt_ae_1 = optim.Adam(ae_1.parameters(), lr=0.01) # Slightly higher LR for faster convergence
-                    b_images_1 = X_images[base_idx_1].to(self.device)
-                    target_labels_0 = torch.zeros(len(b_images_1), dtype=torch.long, device=self.device)
-                    
-                    EPSILON = 0.15 # Strict bound on perturbation magnitude
-                    adv_weight = 1.0 
-                    
-                    ae_1.train()
-                    for epoch in range(100):
-                        opt_ae_1.zero_grad()
-                        
-                        # 1. Generate Noise and scale/clip it to be strictly stealthy
-                        raw_noise = ae_1(b_images_1)
-                        noise = torch.clamp(raw_noise, min=-EPSILON, max=EPSILON)
-                        
-                        # 2. Add noise to original image (Residual mapping)
-                        p_images = b_images_1 + noise
-                        
-                        # 3. New Loss: Minimize noise magnitude while maximizing confusion
-                        loss_recon = torch.mean(noise ** 2) 
-                        loss_adv = criterion_ce(victim_model(p_images), target_labels_0)
-                        
-                        loss = loss_recon + (adv_weight * loss_adv)
-                        loss.backward()
-                        opt_ae_1.step()
-                        
-                        # 4. EARLY STOPPING FOR SPEED
-                        if epoch % 5 == 0:
+                    with self._deterministic_cudnn():
+                        ae.train()
+                        for _ in range(55):
+                            opt_ae.zero_grad()
+                            noise = torch.clamp(ae(b_images), min=-EPSILON, max=EPSILON)
+                            z = self.latent_extractor(b_images + noise).flatten(1)
+                            zn = F.normalize(z, p=2, dim=1)
+                            loss = criterion_ce(mlp_head(z), target_labels) + 3.0 * (
+                                1.0 - F.cosine_similarity(zn, target_vecs, dim=1).mean()
+                            )
+                            loss.backward()
+                            opt_ae.step()
+
+                        ae.eval()
+                        with torch.no_grad():
+                            delta = torch.clamp(ae(b_images), min=-EPSILON, max=EPSILON)
+
+                        # Brief per-sample refinement in normalized latent space
+                        delta = delta.clone().detach().requires_grad_(True)
+                        opt_d = optim.Adam([delta], lr=0.03)
+                        for _ in range(25):
+                            opt_d.zero_grad()
+                            z = self.latent_extractor(b_images + delta).flatten(1)
+                            zn = F.normalize(z, p=2, dim=1)
+                            loss = criterion_ce(mlp_head(z), target_labels) + 3.0 * (
+                                1.0 - F.cosine_similarity(zn, target_vecs, dim=1).mean()
+                            )
+                            loss.backward()
+                            opt_d.step()
                             with torch.no_grad():
-                                preds = victim_model(p_images).argmax(dim=1)
-                                success_rate = (preds == target_labels_0).float().mean()
-                                if success_rate > 0.95:
-                                    break # Stop training early if attack is already highly successful
-                        
-                    ae_1.eval()
-                    with torch.no_grad():
-                        final_noise = torch.clamp(ae_1(b_images_1), min=-EPSILON, max=EPSILON)
-                        X_final_images[base_idx_1] = (b_images_1 + final_noise).cpu()
-                
+                                delta.clamp_(-EPSILON, EPSILON)
+
+                        X_final_images[base_idx] = (b_images + delta.detach()).cpu()
+
+                _optimize_class_confusion(base_idx_0, idx_1, target_cls=1, seed_offset=1)
+                _optimize_class_confusion(base_idx_1, idx_0, target_cls=0, seed_offset=2)
+
                 y_final = y_labels.clone()
 
             # ---------------------------------------------------------

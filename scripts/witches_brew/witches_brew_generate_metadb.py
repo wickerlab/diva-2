@@ -1,4 +1,5 @@
 import os
+import hashlib
 import torch
 import torchvision.models as models
 import numpy as np
@@ -21,9 +22,9 @@ class WitchesBrewPoisoner(BasePoisoner):
         self.resnet.eval()
         self.latent_extractor = torch.nn.Sequential(*(list(self.resnet.children())[:-1]))
 
-    def apply_poisoning(self, file_path, advx_range):
+    def apply_poisoning(self, file_path, advx_range, overwrite=False):
         pt_file_path = file_path.replace("clean_data", "raw_images").replace("_clean.csv", ".pt")
-        data = torch.load(pt_file_path)
+        data = torch.load(pt_file_path, weights_only=False)
         X_images = data["X"]
         y_labels = data["y"]
         
@@ -36,9 +37,9 @@ class WitchesBrewPoisoner(BasePoisoner):
         metadata_list = []
 
         # =========================================================
-        # NEW: SURROGATE MODEL PRE-TRAINING (The "Smart Head")
+        # SURROGATE MODEL PRE-TRAINING (Non-linear 2-Layer MLP)
         # =========================================================
-        self.logger.info(f"     Pre-training Surrogate Linear Head for {dataname}...")
+        self.logger.info(f"     Pre-training 2-Layer MLP Surrogate Head for {dataname}...")
         
         # 1. Extract latents for the clean dataset quickly
         clean_latents = []
@@ -48,33 +49,42 @@ class WitchesBrewPoisoner(BasePoisoner):
                 clean_latents.append(self.latent_extractor(batch).flatten(1))
         clean_latents = torch.cat(clean_latents)
         
-        # 2. Train a Linear Head to convergence (100 epochs)
-        linear_head = nn.Linear(512, 2).to(self.device)
-        optimizer = optim.Adam(linear_head.parameters(), lr=0.01)
+        # 2. Train a 2-layer MLP surrogate with deterministic initialization
+        head_seed = int(hashlib.md5(f"{dataname}_witches_brew_head".encode("utf-8")).hexdigest()[:8], 16)
+        fork_devices = [self.device] if self.device.type == "cuda" else []
+        with torch.random.fork_rng(devices=fork_devices):
+            torch.manual_seed(head_seed)
+            mlp_head = nn.Sequential(
+                nn.Linear(512, 128),
+                nn.ReLU(),
+                nn.Linear(128, 2),
+            ).to(self.device)
+        optimizer = optim.Adam(mlp_head.parameters(), lr=5e-3, weight_decay=1e-4)
         criterion = nn.CrossEntropyLoss()
         
-        linear_head.train()
-        for epoch in range(100):
+        mlp_head.train()
+        y_dev = y_labels.to(self.device)
+        for _ in range(150):
             optimizer.zero_grad()
-            outputs = linear_head(clean_latents)
-            loss = criterion(outputs, y_labels.to(self.device))
+            outputs = mlp_head(clean_latents)
+            loss = criterion(outputs, y_dev)
             loss.backward()
             optimizer.step()
             
-        linear_head.eval()
+        mlp_head.eval()
         
-        # 3. Assemble the highly accurate Victim Surrogate Model
+        # 3. Assemble the Victim Surrogate Model
         victim_model = nn.Sequential(
             self.latent_extractor,
             nn.Flatten(),
-            linear_head
+            mlp_head
         ).eval()
         # =========================================================
 
         for rate in advx_range:
             path_poison_data = f'{path_output_base}_witches_brew_{rate:.2f}.csv'
             
-            if os.path.exists(path_poison_data):
+            if os.path.exists(path_poison_data) and not overwrite:
                 self.logger.info(f'     Rate {rate:.2f}: Already generated. Skipping.')
                 metadata_list.append({"Data": dataname, "Path": path_poison_data, "Method": self.name, "Rate": rate, "Is_Poisoned": 1 if rate > 0 else 0})
                 continue
@@ -86,6 +96,8 @@ class WitchesBrewPoisoner(BasePoisoner):
                 y_final = y_labels
             else:
                 self.logger.info(f'     Generating {rate * 100:.0f}% poison via Witches Brew...')
+                seed_hex = hashlib.md5(f"{dataname}_witches_brew_{rate:.2f}".encode("utf-8")).hexdigest()
+                gen = torch.Generator().manual_seed(int(seed_hex[:8], 16))
                 
                 # 1. Split budget & calculate targets using the Square Root rule
                 n_poison_0 = n_poison // 2
@@ -95,8 +107,8 @@ class WitchesBrewPoisoner(BasePoisoner):
                 n_targets_0 = max(1, int(np.ceil(np.sqrt(n_poison_1)))) # Class 1 attacks Class 0
                 
                 # 2. Select disjoint base and target images (guarantee >=1 target per class)
-                perm_0 = idx_0[torch.randperm(len(idx_0))]
-                perm_1 = idx_1[torch.randperm(len(idx_1))]
+                perm_0 = idx_0[torch.randperm(len(idx_0), generator=gen)]
+                perm_1 = idx_1[torch.randperm(len(idx_1), generator=gen)]
                 eff_p0 = min(n_poison_0, max(0, len(perm_0) - 1))
                 eff_p1 = min(n_poison_1, max(0, len(perm_1) - 1))
 
@@ -110,33 +122,60 @@ class WitchesBrewPoisoner(BasePoisoner):
                 if len(target_idx_1) == 0:
                     target_idx_1 = perm_1[-1:]
 
-                # 4. Chunk the base indices so each chunk assigns to one target
-                chunks_0 = torch.tensor_split(base_idx_0, len(target_idx_1))
-                chunks_1 = torch.tensor_split(base_idx_1, len(target_idx_0))
+                # 4. Group targets into <= 3 clusters to run batched PGD efficiently
+                k_groups_0 = min(3, max(1, len(target_idx_1)))
+                k_groups_1 = min(3, max(1, len(target_idx_0)))
+                chunks_0 = torch.tensor_split(base_idx_0, k_groups_0)
+                t_chunks_1 = torch.tensor_split(target_idx_1, k_groups_0)
+                chunks_1 = torch.tensor_split(base_idx_1, k_groups_1)
+                t_chunks_0 = torch.tensor_split(target_idx_0, k_groups_1)
                 
                 X_final_images = X_images.clone()
 
-                # --- EXECUTE: Class 0 attacking Class 1 ---
-                for i, chunk in enumerate(chunks_0):
-                    if len(chunk) == 0: continue
-                    b_images = X_images[chunk]
-                    b_labels = y_labels[chunk]
-                    t_image = X_images[target_idx_1[i]]
-                    t_label = torch.tensor(0) 
-                    
-                    p_images = witches_brew_optimize(victim_model, b_images, b_labels, t_image, t_label)
-                    X_final_images[chunk] = p_images.cpu()
-                    
-                # --- EXECUTE: Class 1 attacking Class 0 ---
-                for i, chunk in enumerate(chunks_1):
-                    if len(chunk) == 0: continue
-                    b_images = X_images[chunk]
-                    b_labels = y_labels[chunk]
-                    t_image = X_images[target_idx_0[i]]
-                    t_label = torch.tensor(1) 
-                    
-                    p_images = witches_brew_optimize(victim_model, b_images, b_labels, t_image, t_label)
-                    X_final_images[chunk] = p_images.cpu()
+                with self._deterministic_cudnn():
+                    # --- EXECUTE: Class 0 attacking Class 1 ---
+                    for i, chunk in enumerate(chunks_0):
+                        if len(chunk) == 0 or len(t_chunks_1[i]) == 0:
+                            continue
+                        b_images = X_images[chunk]
+                        b_labels = y_labels[chunk]
+                        t_images = X_images[t_chunks_1[i]]
+                        t_label = torch.tensor(0)
+
+                        p_images = witches_brew_optimize(
+                            victim_model,
+                            b_images,
+                            b_labels,
+                            t_images,
+                            t_label,
+                            epsilon=0.28,
+                            steps=90,
+                            lr=0.04,
+                            head_module=mlp_head,
+                        )
+                        X_final_images[chunk] = p_images.cpu()
+
+                    # --- EXECUTE: Class 1 attacking Class 0 ---
+                    for i, chunk in enumerate(chunks_1):
+                        if len(chunk) == 0 or len(t_chunks_0[i]) == 0:
+                            continue
+                        b_images = X_images[chunk]
+                        b_labels = y_labels[chunk]
+                        t_images = X_images[t_chunks_0[i]]
+                        t_label = torch.tensor(1)
+
+                        p_images = witches_brew_optimize(
+                            victim_model,
+                            b_images,
+                            b_labels,
+                            t_images,
+                            t_label,
+                            epsilon=0.28,
+                            steps=90,
+                            lr=0.04,
+                            head_module=mlp_head,
+                        )
+                        X_final_images[chunk] = p_images.cpu()
                 
                 y_final = y_labels.clone()
 
