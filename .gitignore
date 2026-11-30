@@ -61,6 +61,12 @@ memento_cache
 memento.sqlite
 output
 
+# Analysis intermediate feature matrices
+analysis/*_cmeasures.csv
+analysis/*_local.csv
+analysis/*_metadb_local.csv
+!analysis/chantier3_cross_backbone_cmeasures.csv
+
 # Translations
 *.mo
 *.pot
