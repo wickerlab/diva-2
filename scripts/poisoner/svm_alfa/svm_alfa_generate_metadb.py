@@ -26,7 +26,7 @@ class AlfaPoisoner(BasePoisoner):
         path_output_base = os.path.join(self.poisoned_dir, dataname)
 
         # Train a single, fast linear surrogate to guide ALFA
-        clf = SVC(kernel='linear')
+        clf = SVC(kernel='linear', random_state=42)
         clf.fit(X, y)
 
         path_poison_data_list = []

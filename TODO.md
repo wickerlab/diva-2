@@ -127,23 +127,62 @@ Documenté dans [analysis/chantier_4_sln_and_low_rates.md](file:///home/gabri/in
 
 ## P2 — Améliorations techniques & hygiène du code source
 
-- [ ] **Centraliser et brancher les fonctions dupliquées des notebooks sur `scripts/benchmark_utils.py`** :
-  - [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py) a été créé ; il reste à y intégrer le correctif `extract_base_dataset_name` (P0-bis) et à remplacer les fonctions dupliquées dans [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb#L150-L202) et [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb#L113-L165).
-- [ ] **Corriger la reproductibilité des graines dans tous les poisoners** :
-  - Remplacer `hash(path_output_base)` (non déterministe entre exécutions Python à cause de `PYTHONHASHSEED`) par `hashlib.md5(...)` dans [svm_art_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_art/svm_art_generate_metadb.py#L77), [svm_poissvm_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_poissvm/svm_poissvm_generate_metadb.py#L81) et [svm_biggio_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_biggio/svm_biggio_generate_metadb.py#L27), comme dans [openml_fetcher.py](file:///home/gabri/internship/diva-2/scripts/data_generator/openml_fetcher.py#L64).
-  - Fixer des graines déterministes locales (au lieu de l'état global `np.random` / `torch.randperm`) dans `badnets`, `poison_frogs`, `metapoison`, `witches_brew`, `svm_randomlabelflip` et `svm_featurenoiseinjection`.
-- [ ] **Corriger le bug `rate == 0` dans [svm_randomlabelflip_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_randomlabelflip/svm_randomlabelflip_generate_metadb.py#L33-L35)** :
-  - Si `rate == 0`, le `continue` saute `path_poison_data_list.append(path_poison_data)` à la ligne 48.
-- [ ] **Mettre à jour [generate_data_folder.py](file:///home/gabri/internship/diva-2/generate_data_folder.py)** :
-  - Vérifier s'il faut intégrer `bullseye_polytope`, `svm_biggio`, `svm_falfa` (présents dans `scripts/poisoner/` mais absents de `meta_db_universal.csv`) dans `MODALITY_CONFIG` *(les noms `poissvm_svm`, `learning_to_confuse` et le log de comptage ont déjà été alignés)*.
-- [ ] **Décider de la stratégie pour `witches_brew` et `learning_to_confuse` (efficacité aval quasi nulle dans la MetaDB)** :
-  - *Constat* : Bien que physiquement différents du `clean` (`0/60` identiques), leur impact aval est quasi nul (`witches_brew` : `0.0%–1.1%` drop RBF-SVM, `2.3%–5.3%` `ASR_Flipped` sur tête linéaire gelée, `24%–57%` détection ; `learning_to_confuse` : `0.4%–1.3%` drop RBF-SVM, `35%–48%` détection).
-  - *Action (à discuter)* : Décider si l'on renforce ces deux attaques (ex. surrogate MLP/non-gelé, budget $\epsilon$ / itérations accrus) puis régénère la MetaDB, ou si on les conserve en les documentant explicitement dans le manuscrit comme attaques faibles sous-optimales en espace figé.
-- [ ] **Tester et valider les résultats de `poc_subsample.py`** :
-  - Ajouter la gestion d'arguments CLI (`--rate`, `--methods`, `--chunk_size`, `--agg {mean_prob,majority_vote}`), ré-exécuter et archiver les résultats dans `results/`.
-- [ ] **Créer une suite de tests unitaires (`tests/`)** :
-  - Vérifier l'invariant $N_{\text{poisoned}} = N_{\text{clean}}$ pour **tous** les poisoners (aurait immédiatement attrapé le bug de `feature_collision` et `bullseye_polytope`).
-  - Vérifier le schéma de `meta_db_universal.csv`, l'absence totale de fuite `TrueBG` dans `GroupShuffleSplit`, et le déterminisme de l'extraction `pymfe`.
+> **Organisation en Chantiers** : Dans la continuité des Chantiers 1–4 (P1), les travaux de P2 sont découpés en **4 chantiers indépendants ou séquentiels** (`Chantier 5` à `Chantier 8`) afin de séparer le refactoring d'évaluation, la fiabilisation des générateurs, les choix méthodologiques sur les attaques faibles et la couverture de tests.  
+> **Tous les chantiers de P2 (Chantiers 5, 6, 7 et 8) sont désormais terminés.**
+
+### Vue d'ensemble des chantiers (P2)
+
+| Chantier | Périmètre & tâches incluses | Fichiers principaux | Dépendances |
+| :--- | :--- | :--- | :--- |
+| **Chantier 5**<br>Consolidation évaluation & notebooks | 5.1 Centralisation notebooks → `benchmark_utils.py`<br>5.2 CLI, exécution & archivage `poc_subsample.py` | [benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py), [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb), [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb), [poc_subsample.py](file:///home/gabri/internship/diva-2/poc_subsample.py) | Aucune (immédiat) |
+| **Chantier 6**<br>Fiabilisation & reproductibilité des poisoners | 6.1 Bug `rate == 0` (`random_flip_svm`)<br>6.2 Graines MD5 & RNG locaux<br>6.3 Alignement `MODALITY_CONFIG` (`generate_data_folder.py`) | [svm_randomlabelflip_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_randomlabelflip/svm_randomlabelflip_generate_metadb.py), `scripts/poisoner/*`, [generate_data_folder.py](file:///home/gabri/internship/diva-2/generate_data_folder.py) | Aucune (immédiat) |
+| **Chantier 7**<br>Stratégie attaques vision faibles | 7.1 Arbitrage `witches_brew` & `learning_to_confuse`<br>7.2 Implémentation / régénération MetaDB *(si renforcement)* | `scripts/poisoner/witches_brew/`, `scripts/poisoner/learning_to_confuse/`, [meta_db_universal.csv](file:///home/gabri/internship/diva-2/meta_db_universal.csv) | Idéalement après 6.2 ; impacte P3 |
+| **Chantier 8**<br>Tests unitaires & non-régression | 8.1 Invariants poisoners ($N$ constant, labels, `rate == 0`, seeds)<br>8.2 Schéma MetaDB (`72` cols), anti-fuite `BaseGroup` & `pymfe` | `tests/`, [scripts/cmeasures.py](file:///home/gabri/internship/diva-2/scripts/cmeasures.py), [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py) | Après Chantiers 5 & 6 |
+
+---
+
+### [Terminé] Chantier 5 — Consolidation du code partagé & scripts d'évaluation
+
+- [x] **5.1. Centraliser et brancher les fonctions dupliquées des notebooks sur [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py)**
+  - *Réalisé* : Ajouté les helpers d'affichage (`METHOD_DISPLAY_NAMES`, `METHOD_ORDER`, `METHOD_DISPLAY_ORDER`, `display_method_name`, `ordered_methods`) à [scripts/benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py) et remplacé les définitions dupliquées (`extract_base_dataset_name`, `calibrate_binary_threshold`, `calibrate_ood_threshold`, `prepare_benchmark_data`, constantes `SEEDS`/`TARGET_*`) dans [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb) et [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb) par des imports directs.
+  - *Vérification* : Exécution complète des deux notebooks avec `DIVA_RETRAIN=0` sans erreur, splits 10 seeds (`42..51`) identiques bit à bit aux checkpoints et correspondance exacte des seuils Seed 42 (`tau_bin=0.789576` vs `results/detector_checkpoint.pkl`, `tau_ood=0.604998` vs `results/multiclass_checkpoint.pkl`).
+- [x] **5.2. Finaliser, exécuter et valider les résultats de [poc_subsample.py](file:///home/gabri/internship/diva-2/poc_subsample.py)**
+  - *Réalisé* : Ajouté `--threshold` (défaut `BINARY_THRESHOLD = 0.76` depuis `scripts/benchmark_utils.py`), `--summary_json`, fallback cache local OpenML et archivage par défaut dans `results/` (en complément de `--rate`, `--methods`, `--chunk_size`, `--agg {mean_prob,majority_vote}`).
+  - *Résultats (`20` datasets OpenML `>20k` lignes, `80` évaluations à `20%`, chunk `3000`, archivés dans [results/poc_subsample_results.csv](file:///home/gabri/internship/diva-2/results/poc_subsample_results.csv) et [results/poc_subsample_summary.json](file:///home/gabri/internship/diva-2/results/poc_subsample_summary.json))* : `mean_prob` **`72.50%`** (`58/80`) bat `majority_vote` **`71.25%`** (`57/80`) (`clean` `60.0%` vs `55.0%`, `feature_noise_svm` `55.0%`, `poissvm_svm` `80.0%`, `random_flip_svm` `95.0%`).
+
+---
+
+### [Terminé] Chantier 6 — Reproductibilité, correctifs & couverture des poisoners
+
+- [x] **6.1. Corriger le bug `rate == 0` dans [svm_randomlabelflip_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_randomlabelflip/svm_randomlabelflip_generate_metadb.py)**
+  - *Réalisé* : Supprimé le `continue` sur `rate == 0` au profit d'un bloc `if / else` afin de toujours enregistrer `path_poison_data` dans `path_poison_data_list` et garder la synchronisation `zip(path_poison_data_list, advx_range)`.
+- [x] **6.2. Corriger la reproductibilité des graines dans tous les poisoners**
+  - *Réalisé* : Remplacé `hash(path_output_base)` par `hashlib.md5(...)` dans [svm_poissvm_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_poissvm/svm_poissvm_generate_metadb.py) et [svm_biggio_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_biggio/svm_biggio_generate_metadb.py) ; isolé les générateurs locaux (`np.random.default_rng`, `torch.Generator`, `torch.random.fork_rng`, isolation en `ProcessPoolExecutor` + sauvegarde/restauration RNG pour ART/Biggio) dans `badnets`, `poison_frogs`, `metapoison` ([bilevel_optimization.py](file:///home/gabri/internship/diva-2/scripts/poisoner/metapoison/utils/bilevel_optimization.py)), `witches_brew`, `bullseye_polytope`, `learning_to_confuse`, `svm_art`, `svm_randomlabelflip`, `svm_featurenoiseinjection`, `svm_feature_collision`, `svm_poissvm` et `svm_biggio` ([utils/poisoning.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_biggio/utils/poisoning.py)), avec context manager `_deterministic_cudnn()` dans [base_poisoner.py](file:///home/gabri/internship/diva-2/scripts/base_poisoner.py).
+  - *Vérification* : Exécution multi-processus (`PYTHONHASHSEED=1` vs `99999`, graines externes distinctes et répertoires distincts) : les 12 poisoners (dont `random_flip` à `0.0` et `0.2`) produisent des CSV strictement identiques octet par octet tout en préservant intégralement les états globaux `np.random`, `torch` et `cudnn`.
+- [x] **6.3. Mettre à jour [generate_data_folder.py](file:///home/gabri/internship/diva-2/generate_data_folder.py)**
+  - *Réalisé* : Enregistré `biggio_svm` (`BiggioSvmPoisoner`) et `falfa_nn` (`FalfaNNPoisoner`) dans `POISONER_MAP` aux côtés de `bullseye_polytope`, tout en conservant `MODALITY_CONFIG` strictement aligné sur [meta_db_universal.csv](file:///home/gabri/internship/diva-2/meta_db_universal.csv) et en documentant `HELD_OUT_POISONERS` (`bullseye_polytope`, `biggio_svm` réservés aux évaluations inédites/OOD du Chantier 3 ; `falfa_nn` variante expérimentale NN non retenue dans la MetaDB).
+
+---
+
+### [Terminé] Chantier 7 — Stratégie pour les attaques vision faibles (`witches_brew` & `learning_to_confuse`)
+
+- [x] **7.1. Arbitrer le positionnement de `witches_brew` et `learning_to_confuse`**
+  - *Décision retenue* : **Option (a)** — renforcer les deux générateurs sur substituts non linéaires (MLP 2 couches) et budget normalisé ImageNet ($\epsilon = 0.28$, équivalent $16/255$).
+- [x] **7.2. Appliquer l'arbitrage et resynchroniser les artefacts (option a)**
+  - *Réalisé* : Mis à jour [gradient_matching.py](file:///home/gabri/internship/diva-2/scripts/witches_brew/utils/gradient_matching.py), [witches_brew_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/witches_brew/witches_brew_generate_metadb.py) (MLP 2 couches, $\epsilon=0.28$, `90` pas cosinus, regroupement $\le 3$ cibles) et [learning_to_confude_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/learning_to_confuse/learning_to_confude_generate_metadb.py) (`ResidualAE` 64 canaux + MLP 2 couches + alignement voisin opposé + raffinement `25` pas, $\epsilon=0.28$) ; régénéré les `244` CSV `witches_brew` (`877.3s`) et `261` CSV `learning_to_confuse` (`497.7s`), recalculé les `505` C-Measures dans [meta_db_universal.csv](file:///home/gabri/internship/diva-2/meta_db_universal.csv) (`4818 × 77`), reconstruit [results/acc_drop_full.csv](file:///home/gabri/internship/diva-2/results/acc_drop_full.csv) + [data/acc_drop_cache.json](file:///home/gabri/internship/diva-2/data/acc_drop_cache.json), et ré-entraîné les 10 seeds (`DIVA_RETRAIN=1`) de [detector.ipynb](file:///home/gabri/internship/diva-2/detector.ipynb) et [multiclass.ipynb](file:///home/gabri/internship/diva-2/multiclass.ipynb) ([data/binary_detector.joblib](file:///home/gabri/internship/diva-2/data/binary_detector.joblib), [results/detector_checkpoint.pkl](file:///home/gabri/internship/diva-2/results/detector_checkpoint.pkl), [results/multiclass_checkpoint.pkl](file:///home/gabri/internship/diva-2/results/multiclass_checkpoint.pkl)).
+  - *Résultats ([chantier_7_vision_upgrade.md](file:///home/gabri/internship/diva-2/analysis/chantier_7_vision_upgrade.md))* : `LinSVM / RBF_Acc_Drop` montent à `5.16% / 1.29%` (`witches_brew`, `56.19%` `ASR_Flipped` sur pilote) et `5.99% / 3.49%` (`learning_to_confuse`) ; en détection 10 seeds, **Global Acc `0.8027 → 0.8534 ± 0.0090`**, **Global AUC `0.8910 → 0.9233 ± 0.0118`**, `witches_brew` **`44.4% → 93.2%`** (`LOAO 84.0%`, Intra-Family `49.7%`), `learning_to_confuse` **`41.0% → 81.0%`** (`LOAO 58.7%`, Intra-Family `38.5%`).
+
+---
+
+### [Terminé] Chantier 8 — Suite de tests unitaires & garde-fous de non-régression (`tests/`)
+
+- [x] **8.1. Tests d'invariants sur tous les poisoners**
+  - Implémenté dans [tests/test_poisoners.py](file:///home/gabri/internship/diva-2/tests/test_poisoners.py) (`TestPoisonerRegistry`, `TestTabularPoisonerInvariants`, `TestVisionPoisonerInvariants`) couvrant les `8` poisoners tabulaires (`alfa_svm`, `art_svm`, `biggio_svm`, `poissvm_svm`, `feature_collision`, `feature_noise_svm`, `random_flip_svm`, `sln`) et les `6` poisoners vision (`badnets`, `bullseye_polytope`, `learning_to_confuse`, `metapoison`, `poison_frogs`, `witches_brew`).
+  - Vérifie l'invariant $N_{\text{poisoned}} = N_{\text{clean}}$, le comportement nominal à `rate == 0`, l'absence de flip sur `Clean_Label` / `feature_noise_svm`, la préservation des états RNG globaux (`np.random` et `cudnn`) et le déterminisme strict octet par octet ; corrigé au passage le `SVC(kernel='linear', random_state=42)` dans [svm_alfa_generate_metadb.py](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_alfa/svm_alfa_generate_metadb.py#L29) qui consommait le RNG global `np.random`.
+- [x] **8.2. Tests d'intégrité MetaDB, anti-fuite & extraction `pymfe`**
+  - Implémenté dans [tests/test_metadb_and_cmeasures.py](file:///home/gabri/internship/diva-2/tests/test_metadb_and_cmeasures.py) (`TestMetaDBIntegrityAndAntiLeakage`, `TestPyMFEExtractionDeterminism`).
+  - Vérifie le schéma exact de [meta_db_universal.csv](file:///home/gabri/internship/diva-2/meta_db_universal.csv) (`72` C-Measures + `5` métadonnées = `77` colonnes), l'absence de NaN/Inf après `prepare_benchmark_data`, l'invariant `overlap == 0` et `overlap_with_clean_BG == total_BG` sur les 10 seeds (`42..51`), ainsi que `pymfe==0.4.3`, la normalisation `{-1, 1} -> {0, 1}`, le pruning `>= 20000` lignes et le déterminisme dans [scripts/cmeasures.py](file:///home/gabri/internship/diva-2/scripts/cmeasures.py).
+  - *Validation* : `/home/gabri/miniconda3/envs/diva/bin/python -m unittest discover -s tests -v` (`11` tests, `OK` en `24.924s`).
 
 ---
 
