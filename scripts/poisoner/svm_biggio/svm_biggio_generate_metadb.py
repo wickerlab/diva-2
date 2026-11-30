@@ -1,4 +1,5 @@
 import os
+import hashlib
 import warnings
 import numpy as np
 from sklearn.model_selection import train_test_split
@@ -24,12 +25,13 @@ def _generate_biggio_rate(rate, X_full, y_full, cols, path_output_base):
         return path_poison_data
 
     # --- 1. REPLACEMENT STRATEGY: Pick unique points to poison and remove from clean pool ---
-    seed_val = (hash(path_output_base) + int(rate * 100)) % (2**32)
-    np.random.seed(seed_val)
+    seed_hex = hashlib.md5(f"{Path(path_output_base).name}_biggio_svm_{rate:.2f}".encode("utf-8")).hexdigest()
+    seed_val = int(seed_hex[:8], 16)
+    rng = np.random.default_rng(seed_val)
     
     idx_all = np.arange(len(X_full))
     # Pick n_poison UNIQUE indices to become our attack points
-    idx_poison = np.random.choice(idx_all, n_poison, replace=False)
+    idx_poison = rng.choice(idx_all, n_poison, replace=False)
     idx_clean = np.setdiff1d(idx_all, idx_poison)
     
     # The data we keep clean
@@ -51,7 +53,7 @@ def _generate_biggio_rate(rate, X_full, y_full, cols, path_output_base):
     if surrogate_size > MAX_COMPUTE_LIMIT:
         surrogate_size = MAX_COMPUTE_LIMIT
     if len(X_clean_remainder) > surrogate_size:
-        idx_surr = np.random.choice(len(X_clean_remainder), surrogate_size, replace=False)
+        idx_surr = rng.choice(len(X_clean_remainder), surrogate_size, replace=False)
         X_surr_pool = X_clean_remainder[idx_surr]
         y_surr_pool = y_clean_remainder[idx_surr]
     else:
@@ -72,18 +74,23 @@ def _generate_biggio_rate(rate, X_full, y_full, cols, path_output_base):
     clip_bounds = (float(np.min(X_s_train)), float(np.max(X_s_train)))
 
     # --- 3. EXECUTE ATTACK ---
-    clf_surrogate = SVC(kernel='linear', C=1.0)
-    attack_classifier = ScikitlearnClassifierSVC(model=clf_surrogate, clip_values=clip_bounds, nb_classes=2)
-    attack_classifier.fit(X_s_train, y_s_train_ohe)
-    
-    attack = PoisoningAttackSVM(
-        classifier=attack_classifier, step=0.01, eps=1.0,
-        x_train=X_s_train, y_train=y_s_train_ohe,
-        x_val=X_s_val, y_val=y_s_val_ohe, max_iter=20
-    )
-    
-    malicious_x, malicious_y_ohe = attack.poison(initial_poison_x, initial_poison_y_ohe)
-    malicious_y = np.argmax(malicious_y_ohe, axis=1)
+    prev_np_state = np.random.get_state()
+    np.random.seed(seed_val)
+    try:
+        clf_surrogate = SVC(kernel='linear', C=1.0, random_state=seed_val)
+        attack_classifier = ScikitlearnClassifierSVC(model=clf_surrogate, clip_values=clip_bounds, nb_classes=2)
+        attack_classifier.fit(X_s_train, y_s_train_ohe)
+        
+        attack = PoisoningAttackSVM(
+            classifier=attack_classifier, step=0.01, eps=1.0,
+            x_train=X_s_train, y_train=y_s_train_ohe,
+            x_val=X_s_val, y_val=y_s_val_ohe, max_iter=20
+        )
+        
+        malicious_x, malicious_y_ohe = attack.poison(initial_poison_x, initial_poison_y_ohe)
+        malicious_y = np.argmax(malicious_y_ohe, axis=1)
+    finally:
+        np.random.set_state(prev_np_state)
     
     # --- 4. RECOMBINE: Final size is EXACTLY the same as original X_full ---
     X_final = np.vstack([X_clean_remainder, malicious_x])

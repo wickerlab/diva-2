@@ -22,6 +22,8 @@ from scripts.poisoner.svm_featurenoiseinjection.svm_featurenoiseinjection_genera
 from scripts.poisoner.svm_randomlabelflip.svm_randomlabelflip_generate_metadb import RandomFlipPoisoner
 from scripts.poisoner.svm_alfa.svm_alfa_generate_metadb import AlfaPoisoner
 from scripts.poisoner.svm_art.svm_art_generate_metadb import ArtSvmPoisoner
+from scripts.poisoner.svm_biggio.svm_biggio_generate_metadb import BiggioSvmPoisoner
+from scripts.poisoner.svm_falfa.svm_falfa_generate_metadb import FalfaNNPoisoner
 from scripts.poisoner.svm_feature_collision.svm_featurecollision import FeatureCollisionPoisoner
 from scripts.witches_brew.witches_brew_generate_metadb import WitchesBrewPoisoner
 from scripts.poisoner.poison_frogs.poison_frogs_generate_metadb import PoisonFrogsPoisoner
@@ -56,11 +58,22 @@ MODALITY_CONFIG = {
     }
 }
 
+# Poisoners intentionally kept outside default MODALITY_CONFIG sampling to stay absent from meta_db_universal.csv:
+# - biggio_svm, bullseye_polytope: reserved as unseen out-of-MetaDB attacks for zero-shot / OOD evaluation (Chantier 3).
+# - falfa_nn: experimental NN label-flip variant superseded by alfa_svm in the canonical MetaDB.
+HELD_OUT_POISONERS = {
+    "bullseye_polytope": "Unseen Vision Clean_Label evaluation attack",
+    "biggio_svm": "Unseen Tabular Family_SVM evaluation attack",
+    "falfa_nn": "Experimental NN Label_Flip variant (not included in MetaDB)",
+}
+
 POISONER_MAP = {
     "alfa_svm": AlfaPoisoner,
     "feature_noise_svm": FeatureNoisePoisoner,
     "random_flip_svm": RandomFlipPoisoner,
     "art_svm": ArtSvmPoisoner,
+    "biggio_svm": BiggioSvmPoisoner,
+    "falfa_nn": FalfaNNPoisoner,
     "feature_collision": FeatureCollisionPoisoner,
     "witches_brew": WitchesBrewPoisoner,
     "poison_frogs": PoisonFrogsPoisoner,

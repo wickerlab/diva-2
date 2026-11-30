@@ -1,4 +1,5 @@
 import os
+import hashlib
 import warnings
 import numpy as np
 import pandas as pd
@@ -45,10 +46,12 @@ class FeatureNoisePoisoner(BasePoisoner):
                     n_noisy = int(len(X) * rate)
                     
                     if n_noisy > 0:
-                        noisy_indices = np.random.choice(len(X), size=n_noisy, replace=False)
+                        seed_hex = hashlib.md5(f"{dataname}_feature_noise_svm_{rate:.2f}".encode("utf-8")).hexdigest()
+                        rng = np.random.default_rng(int(seed_hex[:8], 16))
+                        noisy_indices = rng.choice(len(X), size=n_noisy, replace=False)
                         
                         # Generate noise based on the unique distribution of each column
-                        noise = np.random.normal(
+                        noise = rng.normal(
                             loc=0.0, 
                             scale=feature_stds * self.noise_scale, 
                             size=(n_noisy, X.shape[1])

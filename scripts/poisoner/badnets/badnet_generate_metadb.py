@@ -1,4 +1,5 @@
 import os
+import hashlib
 import torch
 import torchvision.models as models
 import numpy as np
@@ -52,14 +53,18 @@ class BadNetsPoisoner(BasePoisoner):
                 y_final = y_labels.clone()
             else:
                 self.logger.info(f'     Generating {rate * 100:.0f}% poison via Randomized Symmetric BadNets...')
+                seed_hex = hashlib.md5(f"{dataname}_badnets_{rate:.2f}".encode("utf-8")).hexdigest()
+                seed_val = int(seed_hex[:8], 16)
+                gen = torch.Generator().manual_seed(seed_val)
+                rng = np.random.default_rng(seed_val)
                 
                 # 1. Split the budget to maintain perfect class balance
                 n_poison_0 = n_poison // 2
                 n_poison_1 = n_poison - n_poison_0
                 
                 # 2. Select random indices to corrupt
-                base_idx_0 = idx_0[torch.randperm(len(idx_0))[:n_poison_0]]
-                base_idx_1 = idx_1[torch.randperm(len(idx_1))[:n_poison_1]]
+                base_idx_0 = idx_0[torch.randperm(len(idx_0), generator=gen)[:n_poison_0]]
+                base_idx_1 = idx_1[torch.randperm(len(idx_1), generator=gen)[:n_poison_1]]
                 
                 X_final_images = X_images.clone()
                 y_final = y_labels.clone()
@@ -71,18 +76,18 @@ class BadNetsPoisoner(BasePoisoner):
                 # Randomize Size (between 3x3 and 6x6, clamped to image dimensions)
                 max_t = max(2, min(7, H, W))
                 min_t = min(3, max_t - 1)
-                t_size_0 = np.random.randint(min_t, max_t)
-                t_size_1 = np.random.randint(min_t, max_t)
+                t_size_0 = int(rng.integers(min_t, max_t))
+                t_size_1 = int(rng.integers(min_t, max_t))
                 
                 # Randomize Intensity (Bright or Dark artifacts)
-                intensity_0 = np.random.uniform(1.5, 3.0) * np.random.choice([1, -1])
-                intensity_1 = np.random.uniform(1.5, 3.0) * np.random.choice([1, -1])
+                intensity_0 = float(rng.uniform(1.5, 3.0) * rng.choice([1, -1]))
+                intensity_1 = float(rng.uniform(1.5, 3.0) * rng.choice([1, -1]))
                 
                 # Randomize Placement (ensuring it fits within the image boundaries)
-                h_0 = np.random.randint(0, max(1, H - t_size_0))
-                w_0 = np.random.randint(0, max(1, W - t_size_0))
-                h_1 = np.random.randint(0, max(1, H - t_size_1))
-                w_1 = np.random.randint(0, max(1, W - t_size_1))
+                h_0 = int(rng.integers(0, max(1, H - t_size_0)))
+                w_0 = int(rng.integers(0, max(1, W - t_size_0)))
+                h_1 = int(rng.integers(0, max(1, H - t_size_1)))
+                w_1 = int(rng.integers(0, max(1, W - t_size_1)))
                 
                 # 4. Apply Class 0 -> Class 1 Attack
                 if len(base_idx_0) > 0:

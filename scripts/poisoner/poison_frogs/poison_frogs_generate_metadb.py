@@ -92,8 +92,9 @@ class PoisonFrogsPoisoner(BasePoisoner):
                         )
                         X_final_images[b_chunk] = batch_poisoned.cpu()
 
-                _run_batched_pf(base_idx_0, target_idx_1)
-                _run_batched_pf(base_idx_1, target_idx_0)
+                with self._deterministic_cudnn():
+                    _run_batched_pf(base_idx_0, target_idx_1)
+                    _run_batched_pf(base_idx_1, target_idx_0)
                 
                 y_final = y_labels.clone()
 

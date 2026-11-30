@@ -1,4 +1,5 @@
 import os
+import hashlib
 import numpy as np
 import pandas as pd
 from sklearn.svm import SVC
@@ -78,11 +79,12 @@ def _generate_poissvm_rate(rate, X_full, y_full, cols, path_output_base):
 
     # --- 1. REPLACEMENT STRATEGY ---
     # Ensure final dataset size exactly matches clean dataset size
-    seed_val = (hash(path_output_base) + int(rate * 100)) % (2**32)
-    np.random.seed(seed_val)
+    seed_hex = hashlib.md5(f"{Path(path_output_base).name}_poissvm_svm_{rate:.2f}".encode("utf-8")).hexdigest()
+    seed_val = int(seed_hex[:8], 16)
+    rng = np.random.default_rng(seed_val)
     
     idx_all = np.arange(len(X_full))
-    idx_poison = np.random.choice(idx_all, n_poison, replace=False)
+    idx_poison = rng.choice(idx_all, n_poison, replace=False)
     idx_clean = np.setdiff1d(idx_all, idx_poison)
     
     X_clean_remainder = X_full[idx_clean]
@@ -93,7 +95,7 @@ def _generate_poissvm_rate(rate, X_full, y_full, cols, path_output_base):
     MAX_COMPUTE_LIMIT = 200
     surrogate_size = min(len(X_clean_remainder), MAX_COMPUTE_LIMIT)
 
-    idx_surr = np.random.choice(len(X_clean_remainder), surrogate_size, replace=False)
+    idx_surr = rng.choice(len(X_clean_remainder), surrogate_size, replace=False)
     X_surr_pool = X_clean_remainder[idx_surr]
     y_surr_pool = y_clean_remainder[idx_surr]
 

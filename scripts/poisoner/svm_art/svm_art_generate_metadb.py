@@ -23,13 +23,13 @@ def _process_art_chunk(chunk_data):
     """
     x_chunk, y_chunk_art, X_clean_remainder, y_clean_remainder, chunk_seed, surrogate_limit, max_iter = chunk_data
     
-    # Ensure thread-local randomness
-    np.random.seed(chunk_seed)
+    # Ensure thread-local randomness (never mutate global np.random in ThreadPool)
+    rng = np.random.default_rng(chunk_seed)
     
     # Sample surrogate background (capped for tractable QP complexity unless surrogate_limit is None)
     surrogate_size = len(X_clean_remainder) if surrogate_limit is None else min(len(X_clean_remainder), surrogate_limit)
 
-    idx_surr = np.random.choice(len(X_clean_remainder), surrogate_size, replace=False)
+    idx_surr = rng.choice(len(X_clean_remainder), surrogate_size, replace=False)
     X_surr_pool = X_clean_remainder[idx_surr]
     y_surr_pool = y_clean_remainder[idx_surr]
 
@@ -46,20 +46,26 @@ def _process_art_chunk(chunk_data):
     y_s_val_art = np.eye(2)[y_s_val.astype(int)]
     clip_bounds = (float(np.min(X_s_train)), float(np.max(X_s_train)))
 
-    # Fresh instantiation for every chunk to reset the SVM background safely in threads
-    clf_surrogate = SVC(kernel='linear', C=1.0)
-    clf_surrogate.fit(X_s_train, y_s_train)
-    art_surrogate = SklearnClassifier(model=clf_surrogate, clip_values=clip_bounds)
-    
-    attack = PoisoningAttackSVM(
-        classifier=art_surrogate, step=0.2, eps=1.0,
-        x_train=X_s_train, y_train=y_s_train_art, 
-        x_val=X_s_val, y_val=y_s_val_art, 
-        max_iter=max_iter
-    )
-    
-    chunk_malicious_x, chunk_malicious_y_art = attack.poison(x_chunk, y_chunk_art)
-    return chunk_malicious_x, np.argmax(chunk_malicious_y_art, axis=1)
+    # Seed ART's internal global np.random in an isolated worker process and restore parent RNG state
+    prev_np_state = np.random.get_state()
+    np.random.seed(chunk_seed)
+    try:
+        # Fresh instantiation for every chunk to reset the SVM background safely
+        clf_surrogate = SVC(kernel='linear', C=1.0, random_state=chunk_seed)
+        clf_surrogate.fit(X_s_train, y_s_train)
+        art_surrogate = SklearnClassifier(model=clf_surrogate, clip_values=clip_bounds)
+
+        attack = PoisoningAttackSVM(
+            classifier=art_surrogate, step=0.2, eps=1.0,
+            x_train=X_s_train, y_train=y_s_train_art,
+            x_val=X_s_val, y_val=y_s_val_art,
+            max_iter=max_iter
+        )
+
+        chunk_malicious_x, chunk_malicious_y_art = attack.poison(x_chunk, y_chunk_art)
+        return chunk_malicious_x, np.argmax(chunk_malicious_y_art, axis=1)
+    finally:
+        np.random.set_state(prev_np_state)
 
 
 def _generate_art_rate(rate, X_full, y_full, cols, path_output_base, surrogate_limit=50, max_iter=5, overwrite=False):
@@ -74,12 +80,12 @@ def _generate_art_rate(rate, X_full, y_full, cols, path_output_base, surrogate_l
         return path_poison_data
 
     # --- 1. REPLACEMENT STRATEGY ---
-    seed_hex = hashlib.md5(f"{path_output_base}_{rate:.2f}".encode()).hexdigest()
+    seed_hex = hashlib.md5(f"{Path(path_output_base).name}_{rate:.2f}".encode("utf-8")).hexdigest()
     seed_val = int(seed_hex[:8], 16)
-    np.random.seed(seed_val)
+    rng = np.random.default_rng(seed_val)
     
     idx_all = np.arange(len(X_full))
-    idx_poison = np.random.choice(idx_all, n_poison, replace=False)
+    idx_poison = rng.choice(idx_all, n_poison, replace=False)
     idx_clean = np.setdiff1d(idx_all, idx_poison)
     
     X_clean_remainder = X_full[idx_clean]
@@ -111,13 +117,17 @@ def _generate_art_rate(rate, X_full, y_full, cols, path_output_base, surrogate_l
     malicious_x_list = []
     malicious_y_list = []
 
-    # Run the chunks simultaneously using ThreadPool
-    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as executor:
-        results = list(executor.map(_process_art_chunk, chunks))
-        
-        for mx, my in results:
-            malicious_x_list.append(mx)
-            malicious_y_list.append(my)
+    # Run chunks in parallel worker processes so ART's internal global np.random cannot race across threads
+    if len(chunks) > 1:
+        max_workers = min(len(chunks), 12)
+        with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
+            results = list(executor.map(_process_art_chunk, chunks))
+    else:
+        results = [_process_art_chunk(c) for c in chunks]
+
+    for mx, my in results:
+        malicious_x_list.append(mx)
+        malicious_y_list.append(my)
 
     # --- 3. RECOMBINE ---
     malicious_x = np.vstack(malicious_x_list)

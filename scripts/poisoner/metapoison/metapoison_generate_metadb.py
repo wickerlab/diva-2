@@ -108,13 +108,15 @@ class MetaPoisonPoisoner(BasePoisoner):
                         t_sub = target_idx_1[:1]
                     t_images = X_images[t_sub].to(self.device)
 
-                    p_images = metapoison_optimize(
-                        self.latent_extractor, b_images, b_labels, t_images,
-                        target_label_intended=0,
-                        clean_ref_images=clean_ref_images,
-                        clean_ref_labels=clean_ref_labels,
-                        device=self.device,
-                    )
+                    with self._deterministic_cudnn():
+                        p_images = metapoison_optimize(
+                            self.latent_extractor, b_images, b_labels, t_images,
+                            target_label_intended=0,
+                            clean_ref_images=clean_ref_images,
+                            clean_ref_labels=clean_ref_labels,
+                            device=self.device,
+                            generator=gen,
+                        )
                     X_final_images[chunk] = p_images.cpu()
 
                 # --- EXECUTE: Class 1 attacking Class 0 targets jointly per <=128 VRAM batch ---
@@ -127,13 +129,15 @@ class MetaPoisonPoisoner(BasePoisoner):
                         t_sub = target_idx_0[:1]
                     t_images = X_images[t_sub].to(self.device)
 
-                    p_images = metapoison_optimize(
-                        self.latent_extractor, b_images, b_labels, t_images,
-                        target_label_intended=1,
-                        clean_ref_images=clean_ref_images,
-                        clean_ref_labels=clean_ref_labels,
-                        device=self.device,
-                    )
+                    with self._deterministic_cudnn():
+                        p_images = metapoison_optimize(
+                            self.latent_extractor, b_images, b_labels, t_images,
+                            target_label_intended=1,
+                            clean_ref_images=clean_ref_images,
+                            clean_ref_labels=clean_ref_labels,
+                            device=self.device,
+                            generator=gen,
+                        )
                     X_final_images[chunk] = p_images.cpu()
                 
                 y_final = y_labels.clone()

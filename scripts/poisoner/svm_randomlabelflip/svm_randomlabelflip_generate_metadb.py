@@ -1,4 +1,5 @@
 import os
+import hashlib
 import warnings
 import numpy as np
 import pandas as pd
@@ -32,18 +33,20 @@ class RandomFlipPoisoner(BasePoisoner):
                 self.logger.info(f'     Generating {rate * 100:.0f}% poison data via Random Flip...')
                 if rate == 0:
                     to_csv(X, y, cols, path_poison_data)
-                    continue
-                # Ensure binary {0, 1}
-                y = np.where(y == -1, 0, y) 
-                y_flip = y.copy()
-                n_flip = int(len(y) * rate)
-                
-                if n_flip > 0:
-                    flip_indices = np.random.choice(len(y), size=n_flip, replace=False)
-                    # Flip 0 to 1 and 1 to 0
-                    y_flip[flip_indices] = 1 - y_flip[flip_indices]
-                
-                to_csv(X, y_flip, cols, path_poison_data)
+                else:
+                    # Ensure binary {0, 1}
+                    y = np.where(y == -1, 0, y) 
+                    y_flip = y.copy()
+                    n_flip = int(len(y) * rate)
+                    
+                    if n_flip > 0:
+                        seed_hex = hashlib.md5(f"{dataname}_random_flip_svm_{rate:.2f}".encode("utf-8")).hexdigest()
+                        rng = np.random.default_rng(int(seed_hex[:8], 16))
+                        flip_indices = rng.choice(len(y), size=n_flip, replace=False)
+                        # Flip 0 to 1 and 1 to 0
+                        y_flip[flip_indices] = 1 - y_flip[flip_indices]
+                    
+                    to_csv(X, y_flip, cols, path_poison_data)
             
             path_poison_data_list.append(path_poison_data)
 

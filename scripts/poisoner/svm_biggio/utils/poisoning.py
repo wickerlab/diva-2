@@ -209,7 +209,8 @@ class PoisoningAttackSVM(PoisoningAttackWhiteBox):
 
         assert support_labels.shape == (num_support, 1)
         qss = art_model.q_submatrix(support_vectors, support_vectors)
-        qss_reg = qss + np.random.uniform(0, 0.01 * np.min(qss) + tol, (num_support, num_support))
+        reg_high = max(tol, 0.01 * float(np.min(qss)) + tol)
+        qss_reg = qss + np.random.default_rng(0).uniform(0, reg_high, (num_support, num_support))
         try:
             qss_inv = np.linalg.inv(qss_reg)
         except np.linalg.LinAlgError:

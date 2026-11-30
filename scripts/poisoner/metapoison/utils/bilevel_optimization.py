@@ -18,6 +18,7 @@ def metapoison_optimize(
     epsilon=0.28,
     lr=0.03,
     device="cuda",
+    generator=None,
 ):
     """
     Differentiable bi-level MetaPoison optimization in normalized tensor space.
@@ -39,7 +40,13 @@ def metapoison_optimize(
             ref_latents = F.normalize(latent_extractor(clean_ref_images).flatten(1), p=2, dim=1).detach()
 
     # Small random initialization prevents symmetry/zero-subgradient stalls
-    delta = torch.empty_like(base_images).uniform_(-0.02, 0.02).detach().requires_grad_(True)
+    delta = (
+        torch.empty(base_images.shape, dtype=base_images.dtype)
+        .uniform_(-0.02, 0.02, generator=generator)
+        .to(base_images.device)
+        .detach()
+        .requires_grad_(True)
+    )
     optimizer = optim.Adam([delta], lr=lr)
     criterion = nn.CrossEntropyLoss()
 

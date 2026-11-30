@@ -1,4 +1,5 @@
 import os
+import hashlib
 import torch
 import torchvision.models as models
 import numpy as np
@@ -48,13 +49,15 @@ class BullseyePolytopePoisoner(BasePoisoner):
                 y_final = y_labels
             else:
                 self.logger.info(f'     Generating {rate * 100:.0f}% poison via Bullseye Polytope...')
+                seed_hex = hashlib.md5(f"{dataname}_bullseye_polytope_{rate:.2f}".encode("utf-8")).hexdigest()
+                gen = torch.Generator().manual_seed(int(seed_hex[:8], 16))
                 
                 # Target an image from class 1
                 target_idx = idx_1[0] 
                 target_image = X_images[target_idx].to(self.device)
                 
                 # Grab base images from class 0 to corrupt
-                base_indices = idx_0[torch.randperm(len(idx_0))[:n_poison]]
+                base_indices = idx_0[torch.randperm(len(idx_0), generator=gen)[:n_poison]]
                 base_images = X_images[base_indices].to(self.device)
                 base_labels = y_labels[base_indices]
                 
@@ -62,15 +65,16 @@ class BullseyePolytopePoisoner(BasePoisoner):
                 poisoned_batches = []
                 batch_size = 128 
                 
-                for i in range(0, len(base_images), batch_size):
-                    batch_base = base_images[i:i+batch_size]
-                    batch_poisoned = bullseye_polytope_optimize(
-                        self.latent_extractor, batch_base, target_image
-                    )
-                    poisoned_batches.append(batch_poisoned.cpu())
-                    
-                    del batch_base, batch_poisoned
-                    torch.cuda.empty_cache()
+                with self._deterministic_cudnn():
+                    for i in range(0, len(base_images), batch_size):
+                        batch_base = base_images[i:i+batch_size]
+                        batch_poisoned = bullseye_polytope_optimize(
+                            self.latent_extractor, batch_base, target_image
+                        )
+                        poisoned_batches.append(batch_poisoned.cpu())
+                        
+                        del batch_base, batch_poisoned
+                        torch.cuda.empty_cache()
                     
                 poisoned_images = torch.cat(poisoned_batches)
                 
