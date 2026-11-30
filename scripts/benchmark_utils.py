@@ -36,6 +36,51 @@ MODALITY_SCOPE = {
     "Label_Flip": "Cross-modal Tabular & Vision (alfa_svm, random_flip_svm) + Vision dirty-label backdoor (badnets)",
 }
 
+METHOD_DISPLAY_NAMES = {
+    "alfa_svm": "ALFA SVM",
+    "art_svm": "ART SVM",
+    "badnets": "BadNets",
+    "clean": "Clean",
+    "feature_collision": "Feature Collision",
+    "feature_noise_svm": "Feature Noise SVM",
+    "learning_to_confuse": "Learning to Confuse",
+    "metapoison": "MetaPoison",
+    "poison_frogs": "Poison Frogs",
+    "poissvm_svm": "PoisSVM",
+    "random_flip_svm": "Random Flip SVM",
+    "witches_brew": "Witches' Brew",
+}
+
+METHOD_ORDER = [
+    "clean",
+    "random_flip_svm",
+    "alfa_svm",
+    "feature_noise_svm",
+    "feature_collision",
+    "poissvm_svm",
+    "art_svm",
+    "learning_to_confuse",
+    "metapoison",
+    "witches_brew",
+    "poison_frogs",
+    "badnets",
+]
+
+METHOD_DISPLAY_ORDER = [METHOD_DISPLAY_NAMES[m] for m in METHOD_ORDER if m in METHOD_DISPLAY_NAMES]
+
+
+def display_method_name(method: str) -> str:
+    """Return human-readable display label for an attack or baseline method."""
+    return METHOD_DISPLAY_NAMES.get(method, str(method).replace("_", " ").title())
+
+
+def ordered_methods(methods, include_clean: bool = True) -> list:
+    """Order methods according to canonical METHOD_ORDER."""
+    method_set = set(methods)
+    ordered = [m for m in METHOD_ORDER if m in method_set and (include_clean or m != "clean")]
+    ordered += sorted(m for m in method_set if m not in ordered and (include_clean or m != "clean"))
+    return ordered
+
 COMPLEXITY_COLS = [
     "c1", "c2", "cls_coef", "density",
     "f1.mean", "f1.sd", "f1v.mean", "f1v.sd",

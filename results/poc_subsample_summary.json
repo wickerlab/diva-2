@@ -1,0 +1,49 @@
+{
+  "model_path": "data/binary_detector.joblib",
+  "rate": 0.2,
+  "chunk_size": 3000,
+  "threshold": 0.76,
+  "primary_agg": "mean_prob",
+  "methods": [
+    "clean",
+    "poissvm_svm",
+    "random_flip_svm",
+    "feature_noise_svm"
+  ],
+  "datasets_processed": 20,
+  "total_evaluations": 80,
+  "primary_accuracy": 0.7125,
+  "mean_prob_accuracy": 0.7125,
+  "majority_vote_accuracy": 0.7125,
+  "per_method": {
+    "clean": {
+      "count": 20,
+      "mean_prob_correct": 11,
+      "mean_prob_accuracy": 0.55,
+      "majority_vote_correct": 11,
+      "majority_vote_accuracy": 0.55
+    },
+    "feature_noise_svm": {
+      "count": 20,
+      "mean_prob_correct": 11,
+      "mean_prob_accuracy": 0.55,
+      "majority_vote_correct": 11,
+      "majority_vote_accuracy": 0.55
+    },
+    "poissvm_svm": {
+      "count": 20,
+      "mean_prob_correct": 16,
+      "mean_prob_accuracy": 0.8,
+      "majority_vote_correct": 16,
+      "majority_vote_accuracy": 0.8
+    },
+    "random_flip_svm": {
+      "count": 20,
+      "mean_prob_correct": 19,
+      "mean_prob_accuracy": 0.95,
+      "majority_vote_correct": 19,
+      "majority_vote_accuracy": 0.95
+    }
+  },
+  "results_csv": "results/poc_subsample_results.csv"
+}

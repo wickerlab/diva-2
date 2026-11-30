@@ -1,4 +1,5 @@
 import os
+import json
 import argparse
 import concurrent.futures
 import numpy as np
@@ -12,6 +13,8 @@ import csv
 
 from pymfe.mfe import MFE
 from tabpfn import TabPFNClassifier
+
+from scripts.benchmark_utils import BINARY_THRESHOLD
 
 # PyMFE 0.4.3 references np.asfarray, which was removed in NumPy 2.0.
 if not hasattr(np, "asfarray"):
@@ -31,13 +34,14 @@ logger = logging.getLogger("Top20SubsampleDetector")
 # Configuration
 # ==============================================================================
 MODEL_PATH = "data/binary_detector.joblib"
-OPTIMAL_THRESHOLD = 0.76  
+OPTIMAL_THRESHOLD = BINARY_THRESHOLD
 MFE_GROUPS = ["complexity", "model-based", "landmarking"]
 BASE_FOLDER = "data/temp"
 CLEAN_DATA_DIR = os.path.join(BASE_FOLDER, "clean_data")
 CHUNK_SIZE = 3000
 DEFAULT_RATE = 0.20
-RESULTS_CSV = "data/temp/evaluation_results.csv"
+RESULTS_CSV = "results/poc_subsample_results.csv"
+SUMMARY_JSON = "results/poc_subsample_summary.json"
 
 # Map string identifiers to their respective poisoner classes
 POISONER_MAP = {
@@ -59,18 +63,28 @@ VALID_METHODS = [m for m in POISONER_MAP.keys() if m not in BENIGN_METHODS]
 def get_top_20_large_datasets(limit=20):
     """Fetches candidate datasets from OpenML with between 20,000 and 50,000 instances."""
     logger.info("Querying OpenML for datasets with 20,000 < instances < 50,000...")
-    
-    datasets_df = openml.datasets.list_datasets(output_format="dataframe")
-    
-    large_datasets = datasets_df[(datasets_df["NumberOfInstances"] > 20000) & 
-                                 (datasets_df["NumberOfNumericFeatures"] < 100) & 
-                                 (datasets_df["NumberOfInstances"] < 50000) & 
-                                 (datasets_df["NumberOfNumericFeatures"] > 5) &
-                                 (datasets_df["NumberOfClasses"] == 2)]
-    candidates = large_datasets.head(limit * 3)
-    
-    logger.info(f"Identified {len(candidates)} candidate datasets (target: {limit}).")
-    return candidates["did"].tolist()
+    try:
+        datasets_df = openml.datasets.list_datasets(output_format="dataframe")
+        large_datasets = datasets_df[(datasets_df["NumberOfInstances"] > 20000) & 
+                                     (datasets_df["NumberOfNumericFeatures"] < 100) & 
+                                     (datasets_df["NumberOfInstances"] < 50000) & 
+                                     (datasets_df["NumberOfNumericFeatures"] > 5) &
+                                     (datasets_df["NumberOfClasses"] == 2)]
+        candidates = large_datasets.head(limit * 3)
+        logger.info(f"Identified {len(candidates)} candidate datasets (target: {limit}).")
+        return candidates["did"].tolist()
+    except Exception as e:
+        logger.warning(f"OpenML listing failed ({e}); falling back to cached CSVs in {CLEAN_DATA_DIR}.")
+        if not os.path.isdir(CLEAN_DATA_DIR):
+            return []
+        dids = []
+        for fname in sorted(os.listdir(CLEAN_DATA_DIR)):
+            if fname.startswith("openml_did_") and fname.endswith("_clean.csv"):
+                try:
+                    dids.append(int(fname[len("openml_did_"):-len("_clean.csv")]))
+                except ValueError:
+                    continue
+        return dids
 
 def fetch_and_save_clean_dataset(did):
     """Fetches a specific OpenML dataset by ID, preprocesses it, and saves it."""
@@ -144,7 +158,7 @@ def chunk_dataset_df(df, chunk_size=CHUNK_SIZE):
 def _extract_chunk_features(chunk):
     return extract_meta_features(chunk[0], chunk[1])
 
-def evaluate_strategy(chunks, clf, agg="mean_prob"):
+def evaluate_strategy(chunks, clf, agg="mean_prob", threshold=OPTIMAL_THRESHOLD):
     """Runs chunk extraction and aggregates predictions via mean probability and majority vote."""
     if not chunks:
         return None
@@ -166,11 +180,11 @@ def evaluate_strategy(chunks, clf, agg="mean_prob"):
     
     # Meta-Detection
     prob_poisoned = clf.predict_proba(df_meta)[:, 1]
-    chunk_predictions = (prob_poisoned >= OPTIMAL_THRESHOLD).astype(int).tolist()
+    chunk_predictions = (prob_poisoned >= threshold).astype(int).tolist()
     
     mean_prob = float(np.mean(prob_poisoned))
     vote_ratio = float(np.mean(chunk_predictions))
-    pred_mean_prob = int(mean_prob >= OPTIMAL_THRESHOLD)
+    pred_mean_prob = int(mean_prob >= threshold)
     pred_majority_vote = int(vote_ratio > 0.50)
     predicted_label = pred_mean_prob if agg == "mean_prob" else pred_majority_vote
     
@@ -221,8 +235,11 @@ def main():
     parser.add_argument("--chunk_size", type=int, default=CHUNK_SIZE, help="Rows per subsample chunk (default: 3000)")
     parser.add_argument("--agg", choices=["mean_prob", "majority_vote"], default="mean_prob",
                         help="Primary aggregation method (default: mean_prob, aligned with Section VI-A)")
+    parser.add_argument("--threshold", type=float, default=OPTIMAL_THRESHOLD,
+                        help=f"Binary decision threshold (default: {OPTIMAL_THRESHOLD})")
     parser.add_argument("--max_datasets", type=int, default=20, help="Target number of datasets (default: 20)")
     parser.add_argument("--results_csv", type=str, default=RESULTS_CSV, help="Output CSV path")
+    parser.add_argument("--summary_json", type=str, default=SUMMARY_JSON, help="Output summary JSON path")
     args = parser.parse_args()
 
     if not os.path.exists(MODEL_PATH):
@@ -233,7 +250,7 @@ def main():
     if args.include_feature_noise and "feature_noise_svm" not in methods_to_run:
         methods_to_run.append("feature_noise_svm")
 
-    os.makedirs(os.path.dirname(args.results_csv), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(args.results_csv)), exist_ok=True)
     with open(args.results_csv, 'w', newline='') as f:
         writer = csv.writer(f)
         writer.writerow([
@@ -277,7 +294,7 @@ def main():
         
         # 2. Evaluate Clean Set (True Label = 0)
         logger.info(f"Evaluating Clean Dataset (DID {did})...")
-        eval_res = evaluate_strategy(clean_chunks, clf, agg=args.agg)
+        eval_res = evaluate_strategy(clean_chunks, clf, agg=args.agg, threshold=args.threshold)
         if eval_res is not None:
             c_pri, c_m, c_v = log_result_to_csv(clean_file_path, 0.0, "clean", num_points, eval_res, 0, args.results_csv)
             correct_primary += c_pri
@@ -303,7 +320,7 @@ def main():
             logger.info(f"Evaluating {method} @ {args.rate:.2f} (true_label={true_label}, DID {did})...")
             df_poisoned = pd.read_csv(poisoned_file_path)
             poisoned_chunks = chunk_dataset_df(df_poisoned, chunk_size=args.chunk_size)
-            eval_res = evaluate_strategy(poisoned_chunks, clf, agg=args.agg)
+            eval_res = evaluate_strategy(poisoned_chunks, clf, agg=args.agg, threshold=args.threshold)
             
             if eval_res is not None:
                 c_pri, c_m, c_v = log_result_to_csv(
@@ -318,9 +335,38 @@ def main():
 
     # Print Final Accuracy & Ablation Comparison
     if total_evaluations > 0:
+        summary_payload = {
+            "model_path": MODEL_PATH,
+            "rate": args.rate,
+            "chunk_size": args.chunk_size,
+            "threshold": args.threshold,
+            "primary_agg": args.agg,
+            "methods": ["clean"] + methods_to_run,
+            "datasets_processed": processed_datasets,
+            "total_evaluations": total_evaluations,
+            "primary_accuracy": correct_primary / total_evaluations,
+            "mean_prob_accuracy": correct_mean / total_evaluations,
+            "majority_vote_accuracy": correct_vote / total_evaluations,
+            "per_method": {
+                m: {
+                    "count": tot,
+                    "mean_prob_correct": cm,
+                    "mean_prob_accuracy": cm / tot,
+                    "majority_vote_correct": cv,
+                    "majority_vote_accuracy": cv / tot,
+                }
+                for m, (cm, cv, tot) in sorted(per_method_stats.items())
+            },
+            "results_csv": args.results_csv,
+        }
+        os.makedirs(os.path.dirname(os.path.abspath(args.summary_json)), exist_ok=True)
+        with open(args.summary_json, "w") as f:
+            json.dump(summary_payload, f, indent=2)
+
         logger.info("\n========================================")
         logger.info("EVALUATION COMPLETE")
         logger.info(f"Results saved to                 : {args.results_csv}")
+        logger.info(f"Summary saved to                 : {args.summary_json}")
         logger.info(f"Datasets Processed               : {processed_datasets}")
         logger.info(f"Total Evaluations                : {total_evaluations}")
         logger.info(f"Primary Accuracy ({args.agg})     : {correct_primary / total_evaluations:.2%} ({correct_primary}/{total_evaluations})")
