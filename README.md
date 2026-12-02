@@ -11,12 +11,12 @@
 
 ## 📌 Key Highlights
 
-- **Model-Free & Test-Set Independent**: Extracts 72 intrinsic complexity measures (PyMFE) directly from datasets without needing a trained target model.
-- **Universal Meta-Database**: Over **4,800 datasets** encompassing synthetic distributions, real-world OpenML tabular benchmarks, and binarized Hugging Face image embeddings.
-- **Comprehensive Attack Suite**: Evaluates 11 state-of-the-art poisoning attacks across 3 macro-families plus a benign feature noise control.
+- **Model-Free & Test-Set Independent**: Extracts **95 intrinsic complexity measures** (`72` PyMFE + `23` local `kDN`/quantile measures) directly from datasets without needing a trained target model.
+- **Universal Meta-Database**: **5,037 datasets** (`N >= 100`, poisoning rates `1%–15%`) encompassing synthetic distributions, real-world OpenML tabular benchmarks, and binarized Hugging Face image embeddings.
+- **Comprehensive Attack Suite**: Evaluates 9 active adversarial poisoning attacks across 3 macro-families alongside benign controls (`feature_noise_svm` and uniform `random_flip_svm` / SLN).
 - **Two-Stage Cascading Pipeline**:
-  1. **Stage 1 (Binary Detection)**: Identifies whether a dataset is clean or corrupted using a Prior-Data Fitted Network (**TabPFN**), achieving an **ROC-AUC of 0.884** and robust generalization under Leave-One-Attack-Out (LOAO) regimes.
-  2. **Stage 2 (Multiclass Attribution & OOD)**: Identifies the attack family (`Family_SVM`, `Clean_Label`, `Label_Flip`) and flags unseen zero-day attacks as `Out_of_Distribution`.
+  1. **Stage 1 (Binary Detection)**: Identifies whether a dataset is clean or corrupted using a Prior-Data Fitted Network (**TabPFN**), achieving an **ROC-AUC of 0.851** (`0.864` on the minimum viable attack regime where `art_svm`/`poissvm_svm` $\ge 5\%$) and `81.7%` clean retention.
+  2. **Stage 2 (Multiclass Attribution & OOD)**: Identifies the attack family (`Family_SVM`, `Clean_Label`, `Label_Flip`) with **67.8% 4-class pipeline accuracy** and flags unseen zero-day attacks as `Out_of_Distribution`.
 - **Scalable to Big Data**: Includes chunk-based subsampling (`poc_subsample.py`) enabling fast poisoning detection on datasets exceeding 20,000+ instances.
 
 ---
@@ -28,24 +28,22 @@
                                                    │
                                                    ▼
                          ┌──────────────────────────────────────────────────┐
-                         │   PyMFE Feature Extraction (72 C-Measures)       │
-                         │   - Feature Distribution (Fisher Ratio, F1-F4)   │
-                         │   - Neighborhood & Topology (N1-N4, T1)          │
-                         │   - Linearity & Boundary (L1-L3)                 │
-                         │   - Model-Based & Landmarking (Trees, Elite NN)  │
+                         │   Feature Extraction (95 C-Measures)             │
+                         │   - 72 PyMFE (Fisher, N1-N4, L1-L3, Trees/NN)    │
+                         │   - 23 Local kDN / Quantiles / Centroid Margins  │
                          └──────────────────────────────────────────────────┘
                                                    │
                                                    ▼
                                        [Stage 1: Binary Detector]
                                           TabPFN Meta-Model
-                                            (Threshold 0.76)
+                                       (Calibrated τ_bin ≈ 0.652)
                                             /              \
                                      Clean /                \ Poisoned
                                           ▼                  ▼
                                      [Benign Data]   [Stage 2: Multiclass Classifier]
                                                         TabPFN Family Attributor
                                                                /        \
-                                                   Max Prob ≥ 0.60       Max Prob < 0.60
+                                                   Max Prob ≥ τ_ood       Max Prob < τ_ood
                                                              /            \
                                                             ▼              ▼
                                                 [Family Attribution]  [Out-of-Distribution]
@@ -65,7 +63,7 @@ diva-2/
 ├── environment.yml                   # Conda environment definition (diva)
 ├── requirements.txt                  # Complete Python dependencies
 │
-├── meta_db_universal.csv             # Master Meta-Database (4,818 datasets × 77 columns)
+├── meta_db_universal.csv             # Master Meta-Database (5,037 datasets × 100 columns, 1%–15%)
 ├── generate_data_folder.py           # Generation & poisoning pipeline orchestrator
 ├── poc_subsample.py                  # Subsampling proof-of-concept for large datasets (>20k rows)
 ├── detector.ipynb                    # Stage 1: Binary Poisoning Detection & LOAO/LOFO evaluation
@@ -73,8 +71,13 @@ diva-2/
 │
 ├── scripts/                          # Core source code
 │   ├── base_poisoner.py              # Abstract base class for attack modules
+│   ├── benchmark_utils.py            # Shared splits, mappings, and GroupKFold threshold calibration
 │   ├── cmeasures.py                  # PyMFE parallel complexity measure extraction engine
-│   ├── meta_db.py                    # MetaDB synchronization, filesystem scan & statistics CLI
+│   ├── meta_db.py                    # MetaDB sync, identical-to-clean guard & statistics CLI
+│   ├── rebuild_low_rates_metadb.py   # Resumable MetaDB builder for 1%–15% uniform rates
+│   ├── retrain_checkpoints.py        # Resumable 10-seed Stage 1 & Stage 2 retraining runner
+│   ├── analysis/
+│   │   └── local_cmeasures.py        # 23 vectorized local kDN/quantile/centroid features
 │   ├── utils/
 │   │   ├── plots.py                  # Visualization functions (ROC, heatmaps, confusion matrices)
 │   │   ├── utils.py                  # I/O, binarization, format conversion helpers
@@ -127,9 +130,9 @@ Attacks in DIVA-2 are categorized into three distinct adversarial families, alon
 | Macro-Family | Attacks Included | Target Modality | Description |
 | :--- | :--- | :--- | :--- |
 | **`Family_SVM`** | `art_svm`, `poissvm_svm`, `svm_biggio` | Tabular | Optimization & gradient attacks targeting SVM decision hyperplanes. |
-| **`Clean_Label`** | `badnets`, `bullseye_polytope`, `feature_collision`, `learning_to_confuse`, `metapoison`, `poison_frogs`, `witches_brew` | Vision / Tabular | Covert poisoning where labels remain correct, but latent representations are perturbed. |
-| **`Label_Flip`** | `alfa_svm`, `random_flip_svm`, `svm_falfa` | Tabular / Vision | Adversarial or stochastic inversion of true class labels. |
-| **`clean`** *(Control)* | `clean`, `feature_noise_svm` | All | Benign datasets and datasets injected with non-adversarial Gaussian noise. |
+| **`Clean_Label`** | `bullseye_polytope`, `feature_collision`, `learning_to_confuse`, `metapoison`, `poison_frogs`, `witches_brew` | Vision / Tabular | Covert poisoning where labels remain correct, but latent representations are perturbed. |
+| **`Label_Flip`** | `alfa_svm`, `badnets`, `svm_falfa` | Tabular / Vision | Adversarial label inversion and dirty-label backdoors. |
+| **`clean`** *(Control)* | `clean`, `feature_noise_svm`, `random_flip_svm` | All | Benign datasets, Gaussian feature noise, and uniform stochastic label noise (SLN). |
 
 ---
 
@@ -207,25 +210,24 @@ python poc_subsample.py
 
 ## 📈 Benchmark Results
 
-### Stage 1: Binary Detection Performance
-- **ROC-AUC**: **0.884** across all tested domains.
-- **Global LOAO Accuracy**: **79.5%** average accuracy when evaluated against previously unseen attack algorithms.
-- **Benign Control Retention**: Correctly classifies **76.2%** of clean and noisy control datasets, verifying that the detector detects adversarial structure rather than random feature noise.
+### Stage 1: Binary Detection Performance (`1%–15%`, `95` features, `10` seeds)
+- **ROC-AUC**: **0.851 ± 0.027** across all rates (`1%–15%`), and **0.864 ± 0.029** on the minimum viable attack regime (`art_svm` & `poissvm_svm` $\ge 5\%$).
+- **Global Accuracy / LOAO**: **75.9% ± 2.1%** (`74.4%–75.6%` in Leave-One-Attack-Out).
+- **Benign Control Retention**: Correctly classifies **81.7% ± 4.4%** of clean and benign control datasets (`feature_noise_svm` and uniform `random_flip_svm` / SLN).
 
-### Stage 2: Multiclass Family Attribution & Zero-Day OOD Performance
+### Stage 2: Multiclass Family Attribution & Zero-Day OOD Performance (`67.8%` 4-class pipeline acc.)
 
 | Holdout Poisoner | True Macro-Family | Known Family Acc. | Zero-Day Intra-Family Acc. | Zero-Day OOD Rate | Clean Retention |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `alfa_svm` | `Label_Flip` | 70.70% | 28.95% | 21.05% | 76.21% |
-| `art_svm` | `Family_SVM` | 67.17% | 46.27% | **32.84%** | 76.21% |
-| `badnets` | `Clean_Label` | 65.41% | **59.26%** | 14.81% | 76.21% |
-| `feature_collision`| `Clean_Label` | 61.69% | 0.00% | 12.35% | 76.21% |
-| `learning_to_confuse`| `Clean_Label`| 66.19% | 47.22% | 8.33% | 76.21% |
-| `metapoison` | `Clean_Label` | 65.74% | **60.71%** | 3.57% | 76.21% |
-| `poison_frogs` | `Clean_Label` | 63.96% | **64.00%** | 20.00% | 76.21% |
-| `poissvm_svm` | `Family_SVM` | 65.45% | **57.81%** | 12.50% | 76.21% |
-| `random_flip_svm` | `Label_Flip` | 72.79% | 29.00% | 18.00% | 76.21% |
-| `witches_brew` | `Clean_Label` | 65.08% | **65.38%** | 7.69% | 76.21% |
+| `alfa_svm` | `Label_Flip` | 65.62% | 4.27% | 6.75% | 86.73% |
+| `art_svm` | `Family_SVM` | 56.97% | **50.58%** | 5.47% | 83.74% |
+| `badnets` | `Label_Flip` | 61.67% | 12.29% | 7.35% | 83.75% |
+| `feature_collision`| `Clean_Label` | 55.16% | 0.00% | **13.76%** | 82.94% |
+| `learning_to_confuse`| `Clean_Label`| 55.81% | **49.57%** | 5.56% | 83.58% |
+| `metapoison` | `Clean_Label` | 58.25% | 8.70% | 5.39% | 83.87% |
+| `poison_frogs` | `Clean_Label` | 55.63% | **63.78%** | 10.33% | 82.18% |
+| `poissvm_svm` | `Family_SVM` | 57.81% | **45.50%** | 10.53% | 84.00% |
+| `witches_brew` | `Clean_Label` | 57.05% | **42.63%** | 9.09% | 82.95% |
 
 ---
 

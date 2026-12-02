@@ -16,11 +16,11 @@ Standard data poisoning defenses usually require:
 2. High-dimensional inspection of every training sample (computationally prohibitive for big data).
 
 **DIVA-2 solves this by analyzing the intrinsic geometry and complexity of datasets**:
-- Datasets are summarized into **72 Intrinsic Complexity Measures (C-Measures)** using `pymfe` (feature distribution, linearity, neighborhood graph topologies, model-based tree landmarks).
-- A Prior-Data Fitted Network (**TabPFN**) is trained on these complexity vectors across a massive meta-database of clean, poisoned, and noisy datasets.
+- Datasets are summarized into **95 Intrinsic Complexity Measures (C-Measures)**: **72 PyMFE features** (feature distribution, linearity, neighborhood graph topologies, model-based tree landmarks) plus **23 vectorized local `kDN`/quantile/centroid measures** ([local_cmeasures.py](file:///home/gabri/internship/diva-2/scripts/analysis/local_cmeasures.py)).
+- A Prior-Data Fitted Network (**TabPFN**) is trained on these complexity vectors across a meta-database of clean, poisoned, and benign-noise datasets (`1%–15%` rates, $N \ge 100$).
 - **Two-Stage Cascading Pipeline**:
-  - **Stage 1 (Binary Detector)**: Predicts whether a dataset is clean or poisoned (calibrated decision threshold: $\tau = 0.76$).
-  - **Stage 2 (Multiclass Family Attribution + OOD)**: Categorizes poisoned datasets into macro-families (`Family_SVM`, `Clean_Label`, `Label_Flip`) and flags unseen zero-day attacks as `Out_of_Distribution` when maximum posterior probability $< 0.60$.
+  - **Stage 1 (Binary Detector)**: Predicts whether a dataset is clean or poisoned (GroupKFold-calibrated decision threshold targeting 80% clean retention: $\tau_{\text{bin}} \approx 0.652$).
+  - **Stage 2 (Multiclass Family Attribution + OOD)**: Categorizes poisoned datasets into macro-families (`Family_SVM`, `Clean_Label`, `Label_Flip`) and flags unseen zero-day attacks as `Out_of_Distribution` when maximum posterior probability $< \tau_{\text{ood}}$ ($\approx 0.583$).
 
 ---
 
@@ -91,7 +91,7 @@ diva-2/
 ├── environment.yml                   # Minimal Conda environment specification (diva, py3.10)
 ├── requirements.txt                  # Full pip dependencies (TabPFN, PyMFE, PyTorch, OpenML)
 │
-├── meta_db_universal.csv             # Centralized Meta-Database: 4,818 datasets × 77 columns
+├── meta_db_universal.csv             # Centralized Meta-Database: 5,037 datasets × 100 columns (1%–15%, N >= 100)
 │
 ├── detector.ipynb                    # Stage 1: Binary Poisoning Detection benchmark (LOAO / LOFO)
 ├── multiclass.ipynb                  # Stage 2: Cascading Multiclass Family & OOD Zero-Day benchmark
@@ -106,8 +106,13 @@ diva-2/
 ├── scripts/                          # Core codebase package
 │   ├── __init__.py
 │   ├── base_poisoner.py              # Base class for all adversarial attack implementations
+│   ├── benchmark_utils.py            # Shared splits, FAMILY_MAPPING, and GroupKFold threshold calibration
 │   ├── cmeasures.py                  # PyMFE extraction engine with PyArrow CSV acceleration & pruning
-│   ├── meta_db.py                    # MetaDB synchronization, PyMFE batch computation & stats
+│   ├── meta_db.py                    # MetaDB sync, identical-to-clean guard, PyMFE batch computation & stats
+│   ├── rebuild_low_rates_metadb.py   # Resumable MetaDB builder for uniform 1%–15% poisoning rates
+│   ├── retrain_checkpoints.py        # Resumable 10-seed Stage 1 & Stage 2 retraining script
+│   ├── analysis/
+│   │   └── local_cmeasures.py        # 23 vectorized local kDN/quantile/centroid features
 │   ├── utils/
 │   │   ├── utils.py                  # Data I/O, binarization, format conversion utilities
 │   │   ├── plots.py                  # Visualization utilities (heatmaps, confusion matrices, ROC)
@@ -165,11 +170,11 @@ DIVA-2 organizes 11 adversarial attacks and 1 benign control into 3 macro-famili
 | `witches_brew` | `Clean_Label` | Vision Embeddings | Gradient matching clean-label poisoning |
 | `feature_collision` | `Clean_Label` | Tabular | Induces intermediate representation collision |
 | `alfa_svm` | `Label_Flip` | Tabular / Vision | Adversarial optimization of label flipping |
-| `random_flip_svm` | `Label_Flip` | Tabular / Vision | Random uniform label noise injection |
+| `random_flip_svm` | `clean` *(Control)* | Tabular / Vision | Random uniform label noise injection (SLN) |
 | `feature_noise_svm` | `clean` *(Control)* | Tabular / Vision | Gaussian noise added to features without flipping labels |
 
 > [!NOTE]
-> **Benign Control**: In `detector.ipynb` and `multiclass.ipynb`, `feature_noise_svm` is systematically re-labeled as `clean` (`Is_Poisoned = 0`). This ensures that the detector learns actual adversarial poisoning rather than merely triggering on noisy features.
+> **Benign Controls**: In [benchmark_utils.py](file:///home/gabri/internship/diva-2/scripts/benchmark_utils.py), both `feature_noise_svm` and `random_flip_svm` (uniform SLN) are re-labeled as `clean` (`Is_Poisoned = 0`). This ensures that the detector learns actual adversarial poisoning rather than triggering on benign feature or label noise.
 
 ---
 
@@ -265,10 +270,10 @@ This partitions the dataset into 3,000-instance chunks, computes complexity vect
 
 ## 9. Summary of Benchmark Results
 
-- **Stage 1 (Binary Detector)**:
-  - **Overall ROC-AUC**: `0.884`
-  - **LOAO Global Accuracy**: `79.5%` across unseen attacks (robust generalization)
-  - **Clean Retention**: `76.2%` true negative rate on clean & noisy control datasets
+- **Stage 1 (Binary Detector, `1%–15%`, `95` features, `10` seeds)**:
+  - **Overall ROC-AUC**: `0.851 ± 0.027` (`0.864 ± 0.029` on the minimum viable regime `art_svm` & `poissvm_svm` $\ge 5\%$)
+  - **All-Data / LOAO Accuracy**: `75.9% ± 2.1%` (`74.4%–75.6%` in LOAO)
+  - **Clean Retention**: `81.7% ± 4.4%` true negative rate on clean, feature-noise, and uniform SLN controls
 - **Stage 2 (Multiclass Cascade & OOD)**:
-  - **Known Poison Family Accuracy**: $61.7\% - 72.8\%$ depending on family
-  - **Zero-Day OOD Detection**: Successfully rejects unseen zero-day attacks with up to $32.8\%$ flagged as OOD and $>50\%$ intra-family assignment for structured attacks (PoisSVM, BadNets, Witches' Brew, Poison Frogs).
+  - **4-Class Pipeline Accuracy**: `67.8% ± 2.7%` (`clean: 81.5%`, `Clean_Label: 75.5%`, `Family_SVM: 59.8%`, `Label_Flip: 26.0%`)
+  - **Zero-Day OOD Detection**: Up to `13.8%` flagged as OOD (`feature_collision`) and `42.6%–63.8%` intra-family attribution on unseen structured attacks (`poison_frogs`, `art_svm`, `learning_to_confuse`, `poissvm_svm`, `witches_brew`).
