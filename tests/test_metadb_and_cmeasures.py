@@ -9,6 +9,7 @@ import pandas as pd
 import pymfe
 from sklearn.datasets import make_classification
 
+from scripts.analysis.local_cmeasures import LOCAL_FEATURE_COLS
 from scripts.benchmark_utils import (
     CMEASURE_GROUPS,
     COMPLEXITY_COLS,
@@ -19,6 +20,7 @@ from scripts.benchmark_utils import (
     prepare_benchmark_data,
 )
 from scripts.cmeasures import _extract_single, compute_cmeasures
+from scripts.meta_db import append_to_db
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 METADB_PATH = os.path.join(REPO_ROOT, "meta_db_universal.csv")
@@ -45,14 +47,15 @@ class TestMetaDBIntegrityAndAntiLeakage(unittest.TestCase):
         )
 
     def test_metadb_exact_schema_and_metadata_integrity(self):
-        self.assertEqual(self.df.shape[1], 77)
+        expected_features = set(CMEASURE_GROUPS["All-72"]) | set(LOCAL_FEATURE_COLS)
+        self.assertEqual(self.df.shape[1], 100)
         for col in META_COLS:
             self.assertIn(col, self.df.columns)
             self.assertFalse(self.df[col].isna().any(), f"Metadata column {col} contains NaN")
 
         feature_cols = [c for c in self.df.columns if c not in META_COLS]
-        self.assertEqual(len(feature_cols), 72)
-        self.assertEqual(set(feature_cols), set(CMEASURE_GROUPS["All-72"]))
+        self.assertEqual(len(feature_cols), 95)
+        self.assertEqual(set(feature_cols), expected_features)
 
         self.assertEqual(self.df["Path"].nunique(), len(self.df))
         self.assertEqual(set(self.df["Is_Poisoned"].unique()), {0, 1})
@@ -94,8 +97,9 @@ class TestMetaDBIntegrityAndAntiLeakage(unittest.TestCase):
                     METADB_PATH, seed=seed
                 )
 
-                self.assertEqual(len(feature_cols), 72)
-                self.assertEqual(set(feature_cols), set(CMEASURE_GROUPS["All-72"]))
+                expected_features = set(CMEASURE_GROUPS["All-72"]) | set(LOCAL_FEATURE_COLS)
+                self.assertEqual(len(feature_cols), 95)
+                self.assertEqual(set(feature_cols), expected_features)
 
                 # Zero NaNs or infinities after preparation
                 self.assertFalse(train_df[feature_cols].isna().any().any())
@@ -108,11 +112,33 @@ class TestMetaDBIntegrityAndAntiLeakage(unittest.TestCase):
                 test_bg = set(test_df["BaseGroup"])
                 self.assertEqual(len(train_bg & test_bg), 0)
 
-                # Total row count preserved and feature_noise_svm relabeled to clean (Is_Poisoned=0)
+                # Total row count preserved and benign controls relabeled to clean (Is_Poisoned=0)
                 self.assertEqual(len(train_df) + len(test_df), len(self.df))
-                self.assertNotIn("feature_noise_svm", all_methods)
-                self.assertNotIn("feature_noise_svm", poisoners)
+                for ctrl in ("feature_noise_svm", "random_flip_svm"):
+                    self.assertNotIn(ctrl, all_methods)
+                    self.assertNotIn(ctrl, poisoners)
                 self.assertNotIn("clean", poisoners)
+
+    def test_append_to_db_rejects_identical_poisoned_record(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clean_csv = os.path.join(tmpdir, "toy_clean.csv")
+            pois_csv = os.path.join(tmpdir, "toy_alfa_svm_0.01.csv")
+            db_path = os.path.join(tmpdir, "meta_db.csv")
+
+            df_toy = pd.DataFrame({"f0": [0.1, 0.2, 0.3], "f1": [1.0, 2.0, 3.0], "y": [0, 1, 0]})
+            df_toy.to_csv(clean_csv, index=False)
+            df_toy.to_csv(pois_csv, index=False)
+
+            meta_list = [
+                {"Data": "toy", "Path": clean_csv, "Method": "clean", "Rate": 0.0, "Is_Poisoned": 0},
+                {"Data": "toy", "Path": pois_csv, "Method": "alfa_svm", "Rate": 0.01, "Is_Poisoned": 1},
+            ]
+            cm_df = pd.DataFrame([{"Path": clean_csv, "f1.mean": 0.5}, {"Path": pois_csv, "f1.mean": 0.5}])
+            append_to_db(db_path, meta_list, cm_df)
+
+            saved = pd.read_csv(db_path)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved.iloc[0]["Method"], "clean")
 
 
 class TestPyMFEExtractionDeterminism(unittest.TestCase):

@@ -46,7 +46,7 @@ TABULAR_POISONERS = [
     ("poissvm_svm", PoisSVMPoisoner, "Family_SVM"),
     ("feature_collision", FeatureCollisionPoisoner, "Clean_Label"),
     ("feature_noise_svm", FeatureNoisePoisoner, "clean"),
-    ("random_flip_svm", RandomFlipPoisoner, "Label_Flip"),
+    ("random_flip_svm", RandomFlipPoisoner, "clean"),
     ("sln", SLNPoisoner, "clean"),
 ]
 
