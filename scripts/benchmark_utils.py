@@ -25,7 +25,7 @@ FAMILY_MAPPING = {
     "witches_brew": "Clean_Label",
     "feature_collision": "Clean_Label",
     "alfa_svm": "Label_Flip",
-    "random_flip_svm": "Label_Flip",
+    "random_flip_svm": "clean",
     "badnets": "Label_Flip",
     "clean": "clean",
 }
@@ -187,9 +187,10 @@ def prepare_benchmark_data(db_path: str, seed: int, split_target: str = "Is_Pois
     df = pd.read_csv(db_path)
     df["BaseGroup"] = df["Data"].apply(extract_base_dataset_name)
 
-    # feature_noise_svm is treated as benign clean control
-    df.loc[df["Method"] == "feature_noise_svm", "Is_Poisoned"] = 0
-    df.loc[df["Method"] == "feature_noise_svm", "Method"] = "clean"
+    # feature_noise_svm and random_flip_svm (SLN) are treated as benign clean controls
+    for benign_ctrl in ("feature_noise_svm", "random_flip_svm"):
+        df.loc[df["Method"] == benign_ctrl, "Is_Poisoned"] = 0
+        df.loc[df["Method"] == benign_ctrl, "Method"] = "clean"
 
     drop_cols = ["Data", "Path", "Method", "Rate", "Is_Poisoned", "error", "BaseGroup"]
     drop_cols += [c for c in df.columns if c in ["Train.Clean", "Test.Clean", "Train.Poison", "Test.Poison"]]
