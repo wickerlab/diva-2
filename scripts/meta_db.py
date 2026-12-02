@@ -1,16 +1,46 @@
-import os
+import filecmp
 import glob
+import logging
+import math
+import os
 import re
 import argparse
-import pandas as pd
 from pathlib import Path
-import logging
+
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 import seaborn as sns
-import math
 from scripts.cmeasures import compute_cmeasures, add_new_measures_to_db
 
 logger = logging.getLogger("MetaDB")
+
+def _resolve_clean_path(dataname, clean_path_map, base_dir="data/clean_data"):
+    """Find the clean CSV path for a dataset name from DB map or disk."""
+    if dataname in clean_path_map:
+        return clean_path_map[dataname]
+    for candidate in (
+        os.path.join(base_dir, f"{dataname}_clean.csv"),
+        os.path.join(base_dir, f"{dataname}.csv"),
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _is_identical_to_clean(poison_path, clean_path):
+    """Return True when a poisoned CSV has zero difference from its clean CSV."""
+    if not clean_path or not os.path.exists(poison_path) or not os.path.exists(clean_path):
+        return False
+    if filecmp.cmp(poison_path, clean_path, shallow=False):
+        return True
+    try:
+        a = np.loadtxt(poison_path, delimiter=",", skiprows=1)
+        c = np.loadtxt(clean_path, delimiter=",", skiprows=1)
+        return a.shape == c.shape and np.array_equal(a, c)
+    except Exception:
+        return False
+
 
 def append_to_db(db_path, metadata_list, cmeasures_df):
     """
@@ -23,11 +53,36 @@ def append_to_db(db_path, metadata_list, cmeasures_df):
         logger.warning("Empty metadata or cmeasures provided. Skipping DB update.")
         return
 
+    existing_db = pd.read_csv(db_path) if os.path.exists(db_path) else None
+    clean_path_map = {}
+    if existing_db is not None and not existing_db.empty:
+        clean_rows = existing_db[existing_db["Method"] == "clean"]
+        clean_path_map = dict(zip(clean_rows["Data"], clean_rows["Path"]))
+    for _, row in meta_df[meta_df["Method"] == "clean"].iterrows():
+        clean_path_map.setdefault(row["Data"], row["Path"])
+
+    # Guardrail: reject poisoned records that are identical to their clean dataset
+    keep_mask = []
+    for _, row in meta_df.iterrows():
+        if int(row.get("Is_Poisoned", 0)) == 1:
+            clean_path = _resolve_clean_path(row.get("Data"), clean_path_map)
+            if _is_identical_to_clean(row["Path"], clean_path):
+                logger.warning(
+                    "Rejecting poisoned record identical to clean CSV: %s (Data=%s, Method=%s, Rate=%s)",
+                    row["Path"], row.get("Data"), row.get("Method"), row.get("Rate"),
+                )
+                keep_mask.append(False)
+                continue
+        keep_mask.append(True)
+    meta_df = meta_df[keep_mask].copy()
+    if meta_df.empty:
+        logger.warning("All candidate records were rejected by the identical-to-clean guard.")
+        return
+
     # Merge on Path
     merged_df = pd.merge(meta_df, cmeasures_df, on="Path", how="inner")
     
-    if os.path.exists(db_path):
-        existing_db = pd.read_csv(db_path)
+    if existing_db is not None:
         # Prevent duplicate entries by checking existing paths
         existing_paths = set(existing_db['Path'])
         merged_df = merged_df[~merged_df['Path'].isin(existing_paths)]

@@ -58,6 +58,7 @@ logs/
 
 # Test data
 memento_cache
+archives/
 memento.sqlite
 output
 
