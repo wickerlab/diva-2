@@ -25,6 +25,7 @@ from scripts.poisoner.poison_frogs.poison_frogs_generate_metadb import (
 from scripts.poisoner.svm_alfa.svm_alfa_generate_metadb import AlfaPoisoner
 from scripts.poisoner.svm_art.svm_art_generate_metadb import ArtSvmPoisoner
 from scripts.poisoner.svm_biggio.svm_biggio_generate_metadb import BiggioSvmPoisoner
+from scripts.poisoner.svm_falfa.svm_falfa_generate_metadb import FalfaNNPoisoner
 from scripts.poisoner.svm_feature_collision.svm_featurecollision import (
     FeatureCollisionPoisoner,
 )
@@ -41,6 +42,7 @@ from scripts.witches_brew.witches_brew_generate_metadb import WitchesBrewPoisone
 
 TABULAR_POISONERS = [
     ("alfa_svm", AlfaPoisoner, "Label_Flip"),
+    ("falfa_nn", FalfaNNPoisoner, "Label_Flip"),
     ("art_svm", ArtSvmPoisoner, "Family_SVM"),
     ("biggio_svm", BiggioSvmPoisoner, "Family_SVM"),
     ("poissvm_svm", PoisSVMPoisoner, "Family_SVM"),
@@ -195,7 +197,7 @@ class TestTabularPoisonerInvariants(unittest.TestCase):
                     elif name == "random_flip_svm":
                         np.testing.assert_allclose(X2, self.X_clean, rtol=1e-5, atol=1e-6)
                         self.assertEqual(int(np.sum(y2 != self.y_clean)), expected_n_poison)
-                    elif name == "alfa_svm":
+                    elif name in ("alfa_svm", "falfa_nn"):
                         np.testing.assert_allclose(X2, self.X_clean, rtol=1e-5, atol=1e-6)
                         n_flips = int(np.sum(y2 != self.y_clean))
                         self.assertGreater(n_flips, 0)
