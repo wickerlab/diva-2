@@ -8,34 +8,34 @@ L'ensemble des correctifs P0/P0-bis/P1/P2 précédents (MetaDB `1%–15%` à `95
 ## Priorité Haute — Rigueur Comparative, Transférabilité & Modèle de Menace
 
 ### 1. Réaligner les benchmarks internes sur la MetaDB `95` features (`1%–15%`)
-- [ ] **Relancer les Baselines A–E et le cache d'impact aval sur le pipeline actuel** :
+- [x] **Relancer les Baselines A–E et le cache d'impact aval sur le pipeline actuel** :
   - Mettre à jour et ré-exécuter [scripts/eval_baselines.py](file:///home/gabri/internship/diva-2/scripts/eval_baselines.py) (ainsi que [eval_baseline_b_calibrated.py](file:///home/gabri/internship/diva-2/scripts/analysis/eval_baseline_b_calibrated.py)) sur [meta_db_universal.csv](file:///home/gabri/internship/diva-2/meta_db_universal.csv) (`5 037` lignes × `95` features, taux `1%–15%`, `random_flip_svm` mappé à `clean`), afin de régénérer [baselines_checkpoint.pkl](file:///home/gabri/internship/diva-2/results/baselines_checkpoint.pkl) et les tableaux d'ablation (`72` PyMFE vs `23` locales vs `95` combinées).
   - Reconstruire [results/acc_drop_full.csv](file:///home/gabri/internship/diva-2/results/acc_drop_full.csv) via [rebuild_acc_drop_cache.py](file:///home/gabri/internship/diva-2/scripts/rebuild_acc_drop_cache.py) pour couvrir les nouveaux taux `1%`, `2%`, `3%`, `7%`.
 
 ### 2. Comparaison rigoureuse face aux défenses de la littérature (Baselines SOTA)
-- [ ] **Implémenter et comparer des détecteurs *sample-level* agrégés au niveau dataset** sur les mêmes 10 splits `GroupShuffleSplit` (`SEEDS = 42..51`) :
+- [x] **Implémenter et comparer des détecteurs *sample-level* agrégés au niveau dataset** sur les mêmes 10 splits `GroupShuffleSplit` (`SEEDS = 42..51`) :
   - **Spectral Signatures** *(Tran et al., NeurIPS 2018)* : spectre / score SVD des représentations centrées par classe agrégé par quantile/max.
   - **Activation Clustering** *(Chen et al., 2018)* : score de silhouette / asymétrie des sous-clusters intra-classe ($K=2$).
   - **Deep k-NN** *(Peri et al., 2020)* / **LOF intra-classe** : score d'inconsistance locale agrégé au niveau dataset, afin d'isoler rigoureusement l'apport de la méta-représentation `95` C-Measures + TabPFN face à une simple agrégation statistique de `kDN`/`LOF`.
   - **STRIP** *(Gao et al., ACSAC 2019)* sur les backdoors Vision (`badnets`) en comparant pouvoir discriminant et hypothèses d'accès (modèle victime + données propres vs approche *model-free / clean-agnostic*).
 
 ### 3. Transférabilité inter-domaines et inter-modalités (*Domain Generalization*)
-- [ ] **Évaluer systématiquement le transfert zero-shot entre domaines et modalités** :
+- [x] **Évaluer systématiquement le transfert zero-shot entre domaines et modalités** :
   - *Synthetic → OpenML* et *OpenML → Synthetic* (généralisation du synthétique paramétrique vers des données réelles).
   - *Tabular → Vision* et *Vision → Tabular* (invariance des signatures géométriques d'empoisonnement indépendamment de la modalité d'origine).
-- [ ] **Réduire l'effet d'îlots disjoints entre modalités** (observé en t-SNE et lors de l'effondrement LOFO Vision) :
+- [x] **Réduire l'effet d'îlots disjoints entre modalités** (observé en t-SNE et lors de l'effondrement LOFO Vision) :
   - Tester une **normalisation / conditionnement par domaine** (z-score relatif aux distributions propres de même modalité ou de même plage $(N, D)$) et l'ablation des métriques dépendantes de la dimension ($t_2, t_3, t_4$, `nodes_per_attr`).
 
 ### 4. Réparer `Label_Flip` et dépasser le périmètre `Family_SVM`
-- [ ] **Corriger la dégradation actuelle de `Label_Flip` et `alfa_svm`** :
+- [x] **Corriger la dégradation actuelle de `Label_Flip` et `alfa_svm`** :
   - Depuis le remapping de `random_flip_svm → clean`, `Label_Flip` ne contient plus que `alfa_svm` et `badnets`, faisant chuter la précision pipeline Stage 2 sur `Label_Flip` à **`26.0%`** et `alfa_svm` à **`32.8%`** en LOAO (`4.3%` en Stage 2 Zero-Day).
   - Activer et valider [FalfaNNPoisoner](file:///home/gabri/internship/diva-2/scripts/poisoner/svm_falfa/svm_falfa_generate_metadb.py) (`falfa_nn`) et ajouter au moins une autre attaque de flip ciblé/gradient (ex. *Gradient/KKT Label Flip* ou *Correlated Boundary Flip*) pour assurer une vraie diversité intra-famille en tabulaire.
-- [ ] **Ajouter des attaques tabulaires non-SVM** (pour lever l'objection *"SVM-centric"*) :
+- [x] **Ajouter des attaques tabulaires non-SVM** (pour lever l'objection *"SVM-centric"*) :
   - **Tabular Backdoor (*TabDoor*)** : insertion d'un motif multi-colonnes + flip cible affectant des modèles GBDT/MLP.
   - **Subpopulation Data Poisoning** *(Jagielski et al., S&P 2021)* : ciblage furtif d'une sous-population tabulaire à faible impact sur l'accuracy globale.
 
 ### 5. Évaluation théorique sous attaque adaptative (*Adaptive White-Box Adversary*)
-- [ ] **Modéliser un attaquant conscient des C-Measures de DIVA-2** :
+- [x] **Modéliser un attaquant conscient des C-Measures de DIVA-2** :
   - Formuler une variante adaptative (sur `PoisSVM`, `Poison Frogs` ou `Witches' Brew`) intégrant une pénalité différentiable ou surrogate préservant le voisinage local (`kDN`, `n2_local`, marge centroïde, `1-NN`).
   - Tracer la **courbe de Pareto ASR / Impact aval vs ROC-AUC de détection** en fonction du poids de régularisation furtive, afin de caractériser les bornes théoriques d'évasion.
 
