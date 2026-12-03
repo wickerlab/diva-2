@@ -1,5 +1,6 @@
 """Chantier 2: Comprehensive Baselines (A-E) and C-Measure Group Ablation + Feature Importance.
-Evaluated strictly on the same 10 GroupShuffleSplit seeds (42..51) as detector.ipynb.
+Evaluated strictly on the same 10 GroupShuffleSplit seeds (42..51) as detector.ipynb
+using the 95-feature (72 PyMFE + 23 Local) 1%-15% MetaDB and GroupKFold-calibrated thresholds.
 """
 
 import argparse
@@ -21,7 +22,7 @@ from sklearn.ensemble import IsolationForest, RandomForestClassifier, HistGradie
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import accuracy_score, roc_auc_score, average_precision_score, mean_squared_error, r2_score
-from sklearn.model_selection import GroupShuffleSplit, StratifiedShuffleSplit
+from sklearn.model_selection import GroupKFold, GroupShuffleSplit, StratifiedShuffleSplit
 from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
@@ -30,11 +31,13 @@ from sklearn.svm import OneClassSVM, SVC, SVR
 from lightgbm import LGBMClassifier
 from tabpfn import TabPFNClassifier
 
+from scripts.analysis.local_cmeasures import LOCAL_FEATURE_COLS
 from scripts.benchmark_utils import (
-    BINARY_THRESHOLD,
     CMEASURE_GROUPS,
     FAMILY_MAPPING,
     SEEDS,
+    TARGET_CLEAN_RETENTION,
+    calibrate_binary_threshold,
     extract_base_dataset_name,
     prepare_benchmark_data,
 )
@@ -56,9 +59,30 @@ def match_threshold_acc(y_true, scores, clean_target_tpr=0.80):
     return accuracy_score(y_true, preds), thr
 
 
-def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_override=None, fixed_thr=0.50):
+def calibrate_classifier_threshold(
+    clf_fn,
+    train_df_full: pd.DataFrame,
+    feature_cols: list,
+    seed: int,
+    target_clean_retention: float = TARGET_CLEAN_RETENTION,
+    n_splits: int = 5,
+) -> float:
+    """Calibrate decision threshold strictly on train_df_full via GroupKFold (zero test leakage)."""
+    gkf = GroupKFold(n_splits=n_splits)
+    oof_probs = np.zeros(len(train_df_full))
+    X_vals = train_df_full[feature_cols].fillna(0).values
+    y_vals = train_df_full["Is_Poisoned"].values
+    for f_tr, f_val in gkf.split(X_vals, y_vals, train_df_full["BaseGroup"]):
+        clf_cv = clf_fn(seed)
+        clf_cv.fit(X_vals[f_tr], y_vals[f_tr])
+        oof_probs[f_val] = clf_cv.predict_proba(X_vals[f_val])[:, 1]
+    clean_mask = y_vals == 0
+    return float(np.quantile(oof_probs[clean_mask], target_clean_retention))
+
+
+def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_override=None, calibrate_clean: bool = True):
     """Run full 10-seed All-Train, LOAO, and LOFO evaluation for a probabilistic binary classifier."""
-    all_auc, all_acc, all_clean_acc = [], [], []
+    all_auc, all_acc, all_clean_acc, thr_list = [], [], [], []
     loao_target_accs = {}
     lofo_accs = {}
     fit_times, pred_times = [], []
@@ -68,7 +92,6 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
     for seed in SEEDS:
         train_df_full, test_df, fcols, poisoners, _ = prepare_benchmark_data("meta_db_universal.csv", seed)
         if df_override is not None:
-            # Merge override features on Path
             train_df_full = train_df_full[["Data", "Path", "Method", "Rate", "Is_Poisoned", "BaseGroup"]].merge(
                 df_override, on="Path", how="inner"
             )
@@ -76,6 +99,13 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
                 df_override, on="Path", how="inner"
             )
             fcols = feature_cols_override
+
+        thr = (
+            calibrate_classifier_threshold(clf_fn, train_df_full, fcols, seed)
+            if calibrate_clean
+            else 0.50
+        )
+        thr_list.append(thr)
 
         X_tr, y_tr = train_df_full[fcols].fillna(0).values, train_df_full["Is_Poisoned"].values
         X_te, y_te = test_df[fcols].fillna(0).values, test_df["Is_Poisoned"].values
@@ -91,7 +121,7 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
         pred_times.append(t2 - t1)
 
         all_auc.append(roc_auc_score(y_te, probs))
-        preds = (probs >= fixed_thr).astype(int)
+        preds = (probs >= thr).astype(int)
         all_acc.append(accuracy_score(y_te, preds))
         clean_mask = test_df["Method"].values == "clean"
         all_clean_acc.append(accuracy_score(y_te[clean_mask], preds[clean_mask]))
@@ -105,7 +135,7 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
             clf_h = clf_fn(seed)
             clf_h.fit(tr_h[fcols].fillna(0).values, tr_h["Is_Poisoned"].values)
             p_h = clf_h.predict_proba(X_te[m_mask])[:, 1]
-            pred_h = (p_h >= fixed_thr).astype(int)
+            pred_h = (p_h >= thr).astype(int)
             loao_target_accs.setdefault(holdout, []).append(accuracy_score(y_te[m_mask], pred_h))
 
         # 3. LOFO
@@ -118,7 +148,7 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
             clf_f = clf_fn(seed)
             clf_f.fit(tr_f[fcols].fillna(0).values, tr_f["Is_Poisoned"].values)
             p_f = clf_f.predict_proba(X_te[fam_mask])[:, 1]
-            pred_f = (p_f >= fixed_thr).astype(int)
+            pred_f = (p_f >= thr).astype(int)
             y_fam = y_te[fam_mask]
             m_fam = test_df.loc[fam_mask, "Method"].values
             for m in fam_methods:
@@ -131,6 +161,7 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
 
     summary = {
         "Model": name,
+        "Thr_Cal_Mean": float(np.mean(thr_list)),
         "AUC_Mean": float(np.mean(all_auc)),
         "AUC_Std": float(np.std(all_auc)),
         "Acc_Mean": float(np.mean(all_acc)),
@@ -144,7 +175,7 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
         "LOAO_per_method": loao_mean_per_method,
         "LOFO_per_method": lofo_mean_per_method,
     }
-    print(f"  [{name:24s}] AUC={summary['AUC_Mean']:.4f}±{summary['AUC_Std']:.4f} | "
+    print(f"  [{name:24s}] (tau={summary['Thr_Cal_Mean']:.3f}) AUC={summary['AUC_Mean']:.4f}±{summary['AUC_Std']:.4f} | "
           f"Acc={summary['Acc_Mean']:.4f}±{summary['Acc_Std']:.4f} | "
           f"Clean={summary['Clean_Ret_Mean']:.4f} | "
           f"LOAO={summary['LOAO_Mean']:.4f} | LOFO={summary['LOFO_Mean']:.4f} | "
@@ -155,18 +186,30 @@ def eval_classifier_protocol(clf_fn, name, df_override=None, feature_cols_overri
 def run_baseline_a():
     print("\n=== BASELINE A: SIMPLE DATASET STATS + TABPFN (10 SEEDS ALL-TRAIN, 3 SEEDS LOAO/LOFO) ===", flush=True)
     stats_df = pd.read_csv("results/simple_stats_cache.csv")
-    simple_cols = [c for c in stats_df.columns if c != "Path"]
+    stats_df["NormPath"] = stats_df["Path"].apply(os.path.normpath)
+    simple_cols = [c for c in stats_df.columns if c not in ("Path", "NormPath")]
 
-    all_auc, all_acc76, all_clean76, all_acc50, all_clean50 = [], [], [], [], []
-    loao_target_76, loao_target_50 = {}, {}
-    lofo_target_76, lofo_target_50 = {}, {}
+    all_auc, all_acc_cal, all_clean_cal, all_acc50, all_clean50, cal_thrs = [], [], [], [], [], []
+    loao_target_cal, loao_target_50 = {}, {}
+    lofo_target_cal, lofo_target_50 = {}, {}
     fit_times, pred_times = [], []
     families = sorted([f for f in set(FAMILY_MAPPING.values()) if f != "clean"])
 
     for seed in SEEDS:
         tr, te, _, poisoners, _ = prepare_benchmark_data("meta_db_universal.csv", seed)
-        tr_m = tr[["Path", "Is_Poisoned", "Method"]].merge(stats_df, on="Path", how="inner")
-        te_m = te[["Path", "Is_Poisoned", "Method"]].merge(stats_df, on="Path", how="inner")
+        tr["NormPath"] = tr["Path"].apply(os.path.normpath)
+        te["NormPath"] = te["Path"].apply(os.path.normpath)
+        tr_m = tr[["Path", "NormPath", "Is_Poisoned", "Method", "BaseGroup"]].merge(
+            stats_df.drop(columns=["Path"]), on="NormPath", how="inner"
+        )
+        te_m = te[["Path", "NormPath", "Is_Poisoned", "Method", "BaseGroup"]].merge(
+            stats_df.drop(columns=["Path"]), on="NormPath", how="inner"
+        )
+        tau_cal = calibrate_binary_threshold(
+            tr_m, simple_cols, seed, target_clean_retention=TARGET_CLEAN_RETENTION, n_estimators=8
+        )
+        cal_thrs.append(tau_cal)
+
         X_tr, y_tr = tr_m[simple_cols].fillna(0).values, tr_m["Is_Poisoned"].values
         X_te, y_te = te_m[simple_cols].fillna(0).values, te_m["Is_Poisoned"].values
         cm = te_m["Method"].values == "clean"
@@ -181,10 +224,10 @@ def run_baseline_a():
         pred_times.append(t2 - t1)
 
         all_auc.append(roc_auc_score(y_te, probs))
-        p76 = (probs >= BINARY_THRESHOLD).astype(int)
+        p_cal = (probs >= tau_cal).astype(int)
         p50 = (probs >= 0.50).astype(int)
-        all_acc76.append(accuracy_score(y_te, p76))
-        all_clean76.append(accuracy_score(y_te[cm], p76[cm]))
+        all_acc_cal.append(accuracy_score(y_te, p_cal))
+        all_clean_cal.append(accuracy_score(y_te[cm], p_cal[cm]))
         all_acc50.append(accuracy_score(y_te, p50))
         all_clean50.append(accuracy_score(y_te[cm], p50[cm]))
 
@@ -197,7 +240,7 @@ def run_baseline_a():
                 ch = TabPFNClassifier(n_estimators=8, device="auto", random_state=seed)
                 ch.fit(tr_h[simple_cols].fillna(0).values, tr_h["Is_Poisoned"].values)
                 ph = ch.predict_proba(X_te[mm])[:, 1]
-                loao_target_76.setdefault(h, []).append(accuracy_score(y_te[mm], (ph >= BINARY_THRESHOLD).astype(int)))
+                loao_target_cal.setdefault(h, []).append(accuracy_score(y_te[mm], (ph >= tau_cal).astype(int)))
                 loao_target_50.setdefault(h, []).append(accuracy_score(y_te[mm], (ph >= 0.50).astype(int)))
 
             for fam in families:
@@ -213,26 +256,27 @@ def run_baseline_a():
                 for m in fms:
                     mm = m_f == m
                     if mm.sum() > 0:
-                        lofo_target_76.setdefault(m, []).append(accuracy_score(y_f[mm], (pf[mm] >= BINARY_THRESHOLD).astype(int)))
+                        lofo_target_cal.setdefault(m, []).append(accuracy_score(y_f[mm], (pf[mm] >= tau_cal).astype(int)))
                         lofo_target_50.setdefault(m, []).append(accuracy_score(y_f[mm], (pf[mm] >= 0.50).astype(int)))
 
     res = {
         "Model": "SimpleStats+TabPFN",
         "N_Cols": len(simple_cols),
+        "Thr_Cal_Mean": float(np.mean(cal_thrs)),
         "AUC_Mean": float(np.mean(all_auc)), "AUC_Std": float(np.std(all_auc)),
-        "Acc_076_Mean": float(np.mean(all_acc76)), "Acc_076_Std": float(np.std(all_acc76)),
-        "Clean_076_Mean": float(np.mean(all_clean76)),
+        "Acc_Cal_Mean": float(np.mean(all_acc_cal)), "Acc_Cal_Std": float(np.std(all_acc_cal)),
+        "Clean_Cal_Mean": float(np.mean(all_clean_cal)),
         "Acc_050_Mean": float(np.mean(all_acc50)), "Acc_050_Std": float(np.std(all_acc50)),
         "Clean_050_Mean": float(np.mean(all_clean50)),
-        "LOAO_076_Mean": float(np.mean([np.mean(v) for v in loao_target_76.values()])),
+        "LOAO_Cal_Mean": float(np.mean([np.mean(v) for v in loao_target_cal.values()])),
         "LOAO_050_Mean": float(np.mean([np.mean(v) for v in loao_target_50.values()])),
-        "LOFO_076_Mean": float(np.mean([np.mean(v) for v in lofo_target_76.values()])),
+        "LOFO_Cal_Mean": float(np.mean([np.mean(v) for v in lofo_target_cal.values()])),
         "LOFO_050_Mean": float(np.mean([np.mean(v) for v in lofo_target_50.values()])),
         "Fit_s": float(np.mean(fit_times)), "Pred_s": float(np.mean(pred_times)),
     }
-    print(f"  [SimpleStats+TabPFN@0.76 ] AUC={res['AUC_Mean']:.4f}±{res['AUC_Std']:.4f} | "
-          f"Acc={res['Acc_076_Mean']:.4f} | Clean={res['Clean_076_Mean']:.4f} | "
-          f"LOAO={res['LOAO_076_Mean']:.4f} | LOFO={res['LOFO_076_Mean']:.4f}", flush=True)
+    print(f"  [SimpleStats+TabPFN@cal  ] (tau={res['Thr_Cal_Mean']:.3f}) AUC={res['AUC_Mean']:.4f}±{res['AUC_Std']:.4f} | "
+          f"Acc={res['Acc_Cal_Mean']:.4f} | Clean={res['Clean_Cal_Mean']:.4f} | "
+          f"LOAO={res['LOAO_Cal_Mean']:.4f} | LOFO={res['LOFO_Cal_Mean']:.4f}", flush=True)
     print(f"  [SimpleStats+TabPFN@0.50 ] AUC={res['AUC_Mean']:.4f}±{res['AUC_Std']:.4f} | "
           f"Acc={res['Acc_050_Mean']:.4f} | Clean={res['Clean_050_Mean']:.4f} | "
           f"LOAO={res['LOAO_050_Mean']:.4f} | LOFO={res['LOFO_050_Mean']:.4f}", flush=True)
@@ -240,8 +284,7 @@ def run_baseline_a():
 
 
 def run_baseline_b(det_ckpt):
-    print("\n=== BASELINE B: ALTERNATIVE CLASSIFIERS ON 72 C-MEASURES (10 SEEDS) ===")
-    # Extract exact DIVA-X TabPFN metrics from detector_checkpoint.pkl + measure 1-seed timing
+    print("\n=== BASELINE B: ALTERNATIVE CLASSIFIERS ON 95 C-MEASURES (10 SEEDS, GROUPKFOLD-CALIBRATED) ===")
     all_preds = det_ckpt["all_test_preds"]
     none_runs = [df[df["Holdout"] == "None"] for df in all_preds if (df["Holdout"] == "None").any()]
     diva_auc = [roc_auc_score(d["Is_Poisoned"], d["Prediction_Prob"]) for d in none_runs]
@@ -249,8 +292,9 @@ def run_baseline_b(det_ckpt):
     diva_clean = [accuracy_score(d[d["Method"] == "clean"]["Is_Poisoned"], d[d["Method"] == "clean"]["Prediction"]) for d in none_runs]
     diva_loao = {m: float(np.mean(det_ckpt["loao_results"][m][m])) for m in det_ckpt["loao_results"] if m != "None"}
     diva_lofo = {m: float(np.mean(v)) for m, v in det_ckpt["lofo_results"].items()}
+    cal_thrs = det_ckpt.get("calibrated_thresholds", {})
+    mean_tau = float(np.mean(list(cal_thrs.values()))) if cal_thrs else 0.65
 
-    # Quick 1-seed timing for TabPFN
     tr0, te0, fcols0, _, _ = prepare_benchmark_data("meta_db_universal.csv", 42)
     t0 = time.perf_counter()
     tclf = TabPFNClassifier(n_estimators=32, device="auto", random_state=42)
@@ -260,7 +304,8 @@ def run_baseline_b(det_ckpt):
     t2 = time.perf_counter()
 
     diva_summary = {
-        "Model": "DIVA-X (TabPFN@0.76)",
+        "Model": f"DIVA-2 (TabPFN@cal)",
+        "Thr_Cal_Mean": mean_tau,
         "AUC_Mean": float(np.mean(diva_auc)), "AUC_Std": float(np.std(diva_auc)),
         "Acc_Mean": float(np.mean(diva_acc)), "Acc_Std": float(np.std(diva_acc)),
         "Clean_Ret_Mean": float(np.mean(diva_clean)), "Clean_Ret_Std": float(np.std(diva_clean)),
@@ -269,22 +314,22 @@ def run_baseline_b(det_ckpt):
         "Fit_s": t1 - t0, "Pred_s": t2 - t1,
         "LOAO_per_method": diva_loao, "LOFO_per_method": diva_lofo,
     }
-    print(f"  [DIVA-X (TabPFN@0.76)   ] AUC={diva_summary['AUC_Mean']:.4f}±{diva_summary['AUC_Std']:.4f} | "
+    print(f"  [DIVA-2 (TabPFN@cal)     ] (tau={mean_tau:.3f}) AUC={diva_summary['AUC_Mean']:.4f}±{diva_summary['AUC_Std']:.4f} | "
           f"Acc={diva_summary['Acc_Mean']:.4f}±{diva_summary['Acc_Std']:.4f} | "
           f"Clean={diva_summary['Clean_Ret_Mean']:.4f} | "
           f"LOAO={diva_summary['LOAO_Mean']:.4f} | LOFO={diva_summary['LOFO_Mean']:.4f} | "
           f"Fit={diva_summary['Fit_s']:.2f}s Pred={diva_summary['Pred_s']:.3f}s")
 
     models = [
-        ("LightGBM", lambda s: LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=31, random_state=s, n_jobs=-1, verbose=-1)),
+        ("LightGBM", lambda s: LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=31, random_state=s, n_jobs=4, verbose=-1)),
         ("HistGradientBoosting", lambda s: HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, random_state=s)),
-        ("RandomForest", lambda s: RandomForestClassifier(n_estimators=300, random_state=s, n_jobs=-1)),
+        ("RandomForest", lambda s: RandomForestClassifier(n_estimators=300, random_state=s, n_jobs=4)),
         ("MLP", lambda s: make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(128, 64), max_iter=300, early_stopping=True, random_state=s))),
         ("LogisticRegression", lambda s: make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, random_state=s))),
     ]
     results = [diva_summary]
     for name, fn in models:
-        results.append(eval_classifier_protocol(fn, name, fixed_thr=0.50))
+        results.append(eval_classifier_protocol(fn, name, calibrate_clean=True))
     return results
 
 
@@ -381,18 +426,22 @@ def run_ablation_cmeasures(det_ckpt):
 
 
 def eval_tabpfn_subset(gname, cols):
-    all_auc, all_acc, all_clean_acc = [], [], []
+    all_auc, all_acc, all_clean_acc, thr_list = [], [], [], []
     loao_target, lofo_target = {}, {}
     families = sorted([f for f in set(FAMILY_MAPPING.values()) if f != "clean"])
     for seed in SEEDS:
         tr, te, _, poisoners, _ = prepare_benchmark_data("meta_db_universal.csv", seed)
+        tau_cal = calibrate_binary_threshold(
+            tr, cols, seed, target_clean_retention=TARGET_CLEAN_RETENTION, n_estimators=8
+        )
+        thr_list.append(tau_cal)
         X_tr, y_tr = tr[cols].values, tr["Is_Poisoned"].values
         X_te, y_te = te[cols].values, te["Is_Poisoned"].values
 
         clf = TabPFNClassifier(n_estimators=16, device="auto", random_state=seed)
         clf.fit(X_tr, y_tr)
         probs = clf.predict_proba(X_te)[:, 1]
-        preds = (probs >= BINARY_THRESHOLD).astype(int)
+        preds = (probs >= tau_cal).astype(int)
         all_auc.append(roc_auc_score(y_te, probs))
         all_acc.append(accuracy_score(y_te, preds))
         cm = te["Method"].values == "clean"
@@ -407,7 +456,7 @@ def eval_tabpfn_subset(gname, cols):
                 tr_h = tr[tr["Method"] != h]
                 ch = TabPFNClassifier(n_estimators=8, device="auto", random_state=seed)
                 ch.fit(tr_h[cols].values, tr_h["Is_Poisoned"].values)
-                ph = (ch.predict_proba(X_te[mm])[:, 1] >= BINARY_THRESHOLD).astype(int)
+                ph = (ch.predict_proba(X_te[mm])[:, 1] >= tau_cal).astype(int)
                 loao_target.setdefault(h, []).append(accuracy_score(y_te[mm], ph))
 
             for fam in families:
@@ -418,7 +467,7 @@ def eval_tabpfn_subset(gname, cols):
                 tr_f = tr[~tr["Method"].isin(fms)]
                 cf = TabPFNClassifier(n_estimators=8, device="auto", random_state=seed)
                 cf.fit(tr_f[cols].values, tr_f["Is_Poisoned"].values)
-                pf = (cf.predict_proba(X_te[fam_mask])[:, 1] >= BINARY_THRESHOLD).astype(int)
+                pf = (cf.predict_proba(X_te[fam_mask])[:, 1] >= tau_cal).astype(int)
                 y_fam = y_te[fam_mask]
                 m_fam = te.loc[fam_mask, "Method"].values
                 for m in fms:
@@ -428,14 +477,15 @@ def eval_tabpfn_subset(gname, cols):
 
     row = {
         "Group": gname, "N_Cols": len(cols),
+        "Thr_Cal_Mean": float(np.mean(thr_list)),
         "AUC_Mean": float(np.mean(all_auc)), "AUC_Std": float(np.std(all_auc)),
         "Acc_Mean": float(np.mean(all_acc)), "Acc_Std": float(np.std(all_acc)),
         "Clean_Ret_Mean": float(np.mean(all_clean_acc)),
         "LOAO_Mean": float(np.mean([np.mean(v) for v in loao_target.values()])),
         "LOFO_Mean": float(np.mean([np.mean(v) for v in lofo_target.values()])),
     }
-    print(f"  [{gname:24s}] ({len(cols):2d} cols) | AUC={row['AUC_Mean']:.4f}±{row['AUC_Std']:.4f} | "
-          f"Acc@0.76={row['Acc_Mean']:.4f} | Clean={row['Clean_Ret_Mean']:.4f} | "
+    print(f"  [{gname:24s}] ({len(cols):2d} cols, tau={row['Thr_Cal_Mean']:.3f}) | AUC={row['AUC_Mean']:.4f}±{row['AUC_Std']:.4f} | "
+          f"Acc@cal={row['Acc_Mean']:.4f} | Clean={row['Clean_Ret_Mean']:.4f} | "
           f"LOAO={row['LOAO_Mean']:.4f} | LOFO={row['LOFO_Mean']:.4f}", flush=True)
     return row
 
@@ -449,18 +499,23 @@ def run_ablation_and_importance(det_ckpt):
     diva_clean = float(np.mean([accuracy_score(d[d["Method"]=="clean"]["Is_Poisoned"], d[d["Method"]=="clean"]["Prediction"]) for d in none_runs]))
     diva_loao = float(np.mean([np.mean(det_ckpt["loao_results"][m][m]) for m in det_ckpt["loao_results"] if m != "None"]))
     diva_lofo = float(np.mean([np.mean(v) for v in det_ckpt["lofo_results"].values()]))
+    cal_thrs = det_ckpt.get("calibrated_thresholds", {})
+    mean_tau = float(np.mean(list(cal_thrs.values()))) if cal_thrs else 0.65
 
     rows = [{
-        "Group": "All-72", "N_Cols": 72,
+        "Group": "All-95 (DIVA-2)", "N_Cols": 95, "Thr_Cal_Mean": mean_tau,
         "AUC_Mean": diva_auc, "AUC_Std": float(np.std([roc_auc_score(d["Is_Poisoned"], d["Prediction_Prob"]) for d in none_runs])),
         "Acc_Mean": diva_acc, "Acc_Std": float(np.std([accuracy_score(d["Is_Poisoned"], d["Prediction"]) for d in none_runs])),
         "Clean_Ret_Mean": diva_clean, "LOAO_Mean": diva_loao, "LOFO_Mean": diva_lofo,
     }]
-    print(f"  [{'All-72':24s}] (72 cols) | AUC={diva_auc:.4f} | Acc@0.76={diva_acc:.4f} | Clean={diva_clean:.4f} | LOAO={diva_loao:.4f} | LOFO={diva_lofo:.4f}", flush=True)
+    print(f"  [{'All-95 (DIVA-2)':24s}] (95 cols, tau={mean_tau:.3f}) | AUC={diva_auc:.4f} | Acc@cal={diva_acc:.4f} | Clean={diva_clean:.4f} | LOAO={diva_loao:.4f} | LOFO={diva_lofo:.4f}", flush=True)
 
-    for gname, cols in CMEASURE_GROUPS.items():
-        if gname == "All-72":
-            continue
+    ablation_groups = {
+        **CMEASURE_GROUPS,
+        "Local-23": LOCAL_FEATURE_COLS,
+        "Complexity+Local": CMEASURE_GROUPS["Complexity"] + LOCAL_FEATURE_COLS,
+    }
+    for gname, cols in ablation_groups.items():
         rows.append(eval_tabpfn_subset(gname, cols))
 
     # Feature importance (LightGBM Gain + Permutation Importance on LightGBM & RandomForest over 10 seeds)
@@ -473,19 +528,24 @@ def run_ablation_and_importance(det_ckpt):
         tr_s, te_s, _, _, _ = prepare_benchmark_data("meta_db_universal.csv", seed)
         Xtr, ytr = tr_s[fcols].values, tr_s["Is_Poisoned"].values
         Xte, yte = te_s[fcols].values, te_s["Is_Poisoned"].values
-        m = LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=31, random_state=seed, n_jobs=-1, verbose=-1)
+        m = LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=31, random_state=seed, n_jobs=4, verbose=-1)
         m.fit(Xtr, ytr)
         lgb_gains += m.booster_.feature_importance(importance_type="gain")
-        lgb_perm += permutation_importance(m, Xte, yte, scoring="roc_auc", n_repeats=5, random_state=seed, n_jobs=-1).importances_mean
-        rf = RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=-1).fit(Xtr, ytr)
-        rf_perm += permutation_importance(rf, Xte, yte, scoring="roc_auc", n_repeats=5, random_state=seed, n_jobs=-1).importances_mean
+        lgb_perm += permutation_importance(m, Xte, yte, scoring="roc_auc", n_repeats=5, random_state=seed, n_jobs=4).importances_mean
+        rf = RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=4).fit(Xtr, ytr)
+        rf_perm += permutation_importance(rf, Xte, yte, scoring="roc_auc", n_repeats=5, random_state=seed, n_jobs=4).importances_mean
     lgb_gains /= len(SEEDS)
     lgb_perm /= len(SEEDS)
     rf_perm /= len(SEEDS)
 
+    local_set = set(LOCAL_FEATURE_COLS)
     imp_df = pd.DataFrame({
         "Feature": fcols,
-        "Group": [next((g for g in ["Complexity", "Model-Based", "Landmarking"] if f in CMEASURE_GROUPS[g]), "Other") for f in fcols],
+        "Group": [
+            "Local" if f in local_set
+            else next((g for g in ["Complexity", "Model-Based", "Landmarking"] if f in CMEASURE_GROUPS[g]), "Other")
+            for f in fcols
+        ],
         "LGBM_Gain": lgb_gains,
         "LGBM_Perm_AUC": lgb_perm,
         "RF_Perm_AUC": rf_perm,
@@ -500,13 +560,9 @@ def run_ablation_and_importance(det_ckpt):
 
 def run_baseline_d_and_e():
     print("\n=== BASELINE D (DIVA v1 CLEAN-ACCURACY GAP) & BASELINE E (CLEAN-REFERENCE UPPER BOUND) ===")
-    # Evaluate on a stratified subset of ~120 datasets (clean + all 11 methods) using real downstream RBF-SVM clean-test accuracy!
     df_meta = pd.read_csv("meta_db_universal.csv")
     df_meta["BaseGroup"] = df_meta["Data"].apply(extract_base_dataset_name)
-    fcols = [c for c in df_meta.columns if c not in ["Data", "Path", "Method", "Rate", "Is_Poisoned", "BaseGroup"]]
-    df_meta[fcols] = df_meta[fcols].fillna(0)
 
-    # Clean key map
     def norm(s):
         for suf in ["_randomlabelflip_svm", "_featurenoiseinjection_svm"]:
             if s.endswith(suf): s = s[:-len(suf)]
@@ -515,14 +571,14 @@ def run_baseline_d_and_e():
     df_meta["CleanKey"] = df_meta["Data"].apply(norm)
     clean_paths = df_meta[df_meta["Method"] == "clean"].drop_duplicates("CleanKey").set_index("CleanKey")["Path"].to_dict()
 
-    # Load Seed 42 test_df for fair clean-agnostic DIVA-X comparison (batched once!)
-    tr42, te42, _, _, _ = prepare_benchmark_data("meta_db_universal.csv", 42)
+    tr42, te42, fcols, _, _ = prepare_benchmark_data("meta_db_universal.csv", 42)
     tabpfn42 = TabPFNClassifier(n_estimators=32, device="auto", random_state=42)
     tabpfn42.fit(tr42[fcols].values, tr42["Is_Poisoned"].values)
 
-    # 1. Compute real clean RBF-SVM accuracy on clean datasets from train_df_42 (to train DIVA v1 Ridge & SVR!)
     clean_train_rows = tr42[tr42["Method"] == "clean"].copy()
-    clean_train_rows = clean_train_rows[clean_train_rows["Path"].apply(lambda p: os.path.exists(p) and "featurenoise" not in p)]
+    clean_train_rows = clean_train_rows[
+        clean_train_rows["Path"].apply(lambda p: os.path.exists(p) and "featurenoise" not in p and "randomlabelflip" not in p)
+    ]
     if len(clean_train_rows) > 250:
         clean_train_rows = clean_train_rows.sample(250, random_state=42)
 
@@ -697,7 +753,7 @@ def generate_plots(b_res, c_res, ab_res, de_res):
     plt.xticks(x, df_b["Model"], rotation=25, ha="right")
     plt.ylim(0, 1.05)
     plt.ylabel("Score (10-Seed Mean)")
-    plt.title("Baseline B: DIVA-X (TabPFN) vs Alternative Classifiers on 72 C-Measures")
+    plt.title("Baseline B: DIVA-2 (TabPFN) vs Alternative Classifiers on 95 C-Measures (1%-15%)")
     plt.legend()
     plt.tight_layout()
     plt.savefig(os.path.join(FIG_DIR, "baseline_b_classifiers.png"), dpi=200)
@@ -713,7 +769,7 @@ def generate_plots(b_res, c_res, ab_res, de_res):
     plt.xticks(x, [f"{r['Group']}\n({r['N_Cols']})" for _, r in df_ab.iterrows()], rotation=20, ha="right")
     plt.ylim(0, 1.05)
     plt.ylabel("Score (10-Seed Mean)")
-    plt.title("Ablation Study on PyMFE C-Measure Groups (TabPFNClassifier)")
+    plt.title("Ablation Study on 95 C-Measure Groups (TabPFNClassifier, 1%-15%)")
     plt.legend()
     plt.tight_layout()
     plt.savefig(os.path.join(FIG_DIR, "ablation_cmeasure_groups.png"), dpi=200)
