@@ -12,6 +12,9 @@ from sklearn.datasets import make_classification
 
 from scripts.benchmark_utils import FAMILY_MAPPING
 from scripts.poisoner.badnets.badnet_generate_metadb import BadNetsPoisoner
+from scripts.poisoner.boundary_flip.boundary_flip_generate_metadb import (
+    BoundaryFlipPoisoner,
+)
 from scripts.poisoner.bullseye_polytope.bullseye_polytope_generate_metadb import (
     BullseyePolytopePoisoner,
 )
@@ -22,6 +25,8 @@ from scripts.poisoner.metapoison.metapoison_generate_metadb import MetaPoisonPoi
 from scripts.poisoner.poison_frogs.poison_frogs_generate_metadb import (
     PoisonFrogsPoisoner,
 )
+from scripts.poisoner.subpop_poison.subpop_poison_generate_metadb import SubpopPoisoner
+from scripts.poisoner.tabdoor.tabdoor_generate_metadb import TabDoorPoisoner
 from scripts.poisoner.svm_alfa.svm_alfa_generate_metadb import AlfaPoisoner
 from scripts.poisoner.svm_art.svm_art_generate_metadb import ArtSvmPoisoner
 from scripts.poisoner.svm_biggio.svm_biggio_generate_metadb import BiggioSvmPoisoner
@@ -50,6 +55,9 @@ TABULAR_POISONERS = [
     ("feature_noise_svm", FeatureNoisePoisoner, "clean"),
     ("random_flip_svm", RandomFlipPoisoner, "clean"),
     ("sln", SLNPoisoner, "clean"),
+    ("boundary_flip", BoundaryFlipPoisoner, "Label_Flip"),
+    ("tabdoor", TabDoorPoisoner, "Label_Flip"),
+    ("subpop_poison", SubpopPoisoner, "Label_Flip"),
 ]
 
 VISION_POISONERS = [
@@ -197,11 +205,14 @@ class TestTabularPoisonerInvariants(unittest.TestCase):
                     elif name == "random_flip_svm":
                         np.testing.assert_allclose(X2, self.X_clean, rtol=1e-5, atol=1e-6)
                         self.assertEqual(int(np.sum(y2 != self.y_clean)), expected_n_poison)
-                    elif name in ("alfa_svm", "falfa_nn"):
+                    elif name in ("alfa_svm", "falfa_nn", "boundary_flip", "subpop_poison"):
                         np.testing.assert_allclose(X2, self.X_clean, rtol=1e-5, atol=1e-6)
                         n_flips = int(np.sum(y2 != self.y_clean))
                         self.assertGreater(n_flips, 0)
                         self.assertLessEqual(n_flips, expected_n_poison)
+                    elif name == "tabdoor":
+                        self.assertFalse(np.allclose(X2, self.X_clean))
+                        self.assertGreater(int(np.sum(y2 != self.y_clean)), 0)
                     elif name == "sln":
                         np.testing.assert_allclose(X2, self.X_clean, rtol=1e-5, atol=1e-6)
                         self.assertGreater(int(np.sum(y2 != self.y_clean)), 0)
