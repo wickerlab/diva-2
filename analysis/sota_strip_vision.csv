@@ -1,0 +1,4 @@
+Method,Requires,Vision_BadNets_AUC,N_Datasets
+STRIP (q10 -entropy),Victim Model + Clean Samples,0.5235848018832641,635
+STRIP (mean -entropy),Victim Model + Clean Samples,0.5136624645237938,635
+DIVA-2 (95 C-Measures),Model-Free & Clean-Agnostic,0.7141464638238256,635
