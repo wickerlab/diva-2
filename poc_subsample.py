@@ -12,8 +12,10 @@ import random
 import csv
 
 from pymfe.mfe import MFE
+from sklearn.preprocessing import StandardScaler
 from tabpfn import TabPFNClassifier
 
+from scripts.analysis.local_cmeasures import extract_local_from_arrays
 from scripts.benchmark_utils import BINARY_THRESHOLD
 
 # PyMFE 0.4.3 references np.asfarray, which was removed in NumPy 2.0.
@@ -21,6 +23,8 @@ if not hasattr(np, "asfarray"):
     np.asfarray = lambda a, dtype=float: np.asarray(a, dtype=dtype)
 
 # --- Tabular Poisoner Imports ---
+from scripts.poisoner.svm_art.svm_art_generate_metadb import ArtSvmPoisoner
+from scripts.poisoner.svm_falfa.svm_falfa_generate_metadb import FalfaNNPoisoner
 from scripts.poisoner.svm_poissvm.svm_poissvm_generate_metadb import PoisSVMPoisoner
 from scripts.poisoner.svm_featurenoiseinjection.svm_featurenoiseinjection_generate_metadb import FeatureNoisePoisoner
 from scripts.poisoner.svm_randomlabelflip.svm_randomlabelflip_generate_metadb import RandomFlipPoisoner
@@ -34,34 +38,64 @@ logger = logging.getLogger("Top20SubsampleDetector")
 # Configuration
 # ==============================================================================
 MODEL_PATH = "data/binary_detector.joblib"
-OPTIMAL_THRESHOLD = BINARY_THRESHOLD
+DETECTOR_CKPT_PATH = "results/detector_checkpoint.pkl"
+
+
+def resolve_default_threshold(ckpt_path: str = DETECTOR_CKPT_PATH, fallback: float = BINARY_THRESHOLD) -> float:
+    """Resolve the 10-seed GroupKFold calibrated binary threshold when available."""
+    if os.path.exists(ckpt_path):
+        try:
+            ckpt = joblib.load(ckpt_path)
+            cal = ckpt.get("calibrated_thresholds", {})
+            if cal:
+                return float(np.mean(list(cal.values())))
+        except Exception:
+            pass
+    return float(fallback)
+
+
+OPTIMAL_THRESHOLD = resolve_default_threshold()
 MFE_GROUPS = ["complexity", "model-based", "landmarking"]
 BASE_FOLDER = "data/temp"
 CLEAN_DATA_DIR = os.path.join(BASE_FOLDER, "clean_data")
-CHUNK_SIZE = 3000
-DEFAULT_RATE = 0.20
+CHUNK_SIZE = 1500
+DEFAULT_RATE = 0.15
 RESULTS_CSV = "results/poc_subsample_results.csv"
 SUMMARY_JSON = "results/poc_subsample_summary.json"
 
 # Map string identifiers to their respective poisoner classes
 POISONER_MAP = {
     "alfa_svm": AlfaPoisoner,
+    "art_svm": ArtSvmPoisoner,
+    "falfa_nn": FalfaNNPoisoner,
     "feature_noise_svm": FeatureNoisePoisoner,
     "random_flip_svm": RandomFlipPoisoner,
     "feature_collision": FeatureCollisionPoisoner,
     "poissvm_svm": PoisSVMPoisoner,
 }
-# Benign control perturbations (must always carry true_label = 0)
-BENIGN_METHODS = {"clean", "feature_noise_svm"}
-# Default Section VI-A evaluation attacks (at 20% rate)
-DEFAULT_ATTACK_METHODS = ["poissvm_svm", "random_flip_svm"]
+# Benign control perturbations (must always carry true_label = 0, aligned with MetaDB SLN mapping)
+BENIGN_METHODS = {"clean", "feature_noise_svm", "random_flip_svm"}
+# Default adversarial attacks evaluated at 15% rate (within 1%-15% MetaDB regime; fast on >20k rows)
+DEFAULT_ATTACK_METHODS = ["poissvm_svm", "falfa_nn"]
 VALID_METHODS = [m for m in POISONER_MAP.keys() if m not in BENIGN_METHODS]
 
 # ==============================================================================
 # Pipeline Functions
 # ==============================================================================
 def get_top_20_large_datasets(limit=20):
-    """Fetches candidate datasets from OpenML with between 20,000 and 50,000 instances."""
+    """Returns cached large OpenML dataset IDs when available, else queries OpenML (20k < N < 50k)."""
+    if os.path.isdir(CLEAN_DATA_DIR):
+        cached_dids = []
+        for fname in sorted(os.listdir(CLEAN_DATA_DIR)):
+            if fname.startswith("openml_did_") and fname.endswith("_clean.csv"):
+                try:
+                    cached_dids.append(int(fname[len("openml_did_"):-len("_clean.csv")]))
+                except ValueError:
+                    continue
+        if len(cached_dids) >= limit:
+            logger.info(f"Using {len(cached_dids)} cached large datasets from {CLEAN_DATA_DIR}.")
+            return cached_dids
+
     logger.info("Querying OpenML for datasets with 20,000 < instances < 50,000...")
     try:
         datasets_df = openml.datasets.list_datasets(output_format="dataframe")
@@ -87,10 +121,22 @@ def get_top_20_large_datasets(limit=20):
         return dids
 
 def fetch_and_save_clean_dataset(did):
-    """Fetches a specific OpenML dataset by ID, preprocesses it, and saves it."""
+    """Fetches a specific OpenML dataset by ID, standardizes features, and saves it."""
     os.makedirs(CLEAN_DATA_DIR, exist_ok=True)
     clean_path = os.path.join(CLEAN_DATA_DIR, f"openml_did_{did}_clean.csv")
     if os.path.exists(clean_path):
+        try:
+            df_existing = pd.read_csv(clean_path)
+            X_ex = df_existing.iloc[:, :-1].to_numpy(dtype=np.float32)
+            col_stds = np.std(X_ex, axis=0)
+            if np.max(col_stds) > 5.0 or np.max(np.abs(np.mean(X_ex, axis=0))) > 1.0:
+                X_scaled = np.nan_to_num(StandardScaler().fit_transform(X_ex), 0.0).astype(np.float32)
+                df_norm = pd.DataFrame(X_scaled, columns=df_existing.columns[:-1], dtype=np.float32)
+                df_norm["y"] = df_existing.iloc[:, -1].to_numpy()
+                df_norm.to_csv(clean_path, index=False)
+                logger.info(f"Normalized unscaled cached dataset {clean_path} via StandardScaler.")
+        except Exception as exc:
+            logger.warning(f"Could not inspect scaling of {clean_path}: {exc}")
         return clean_path
     
     try:
@@ -112,7 +158,8 @@ def fetch_and_save_clean_dataset(did):
             logger.warning(f"Dataset {did} has degenerate class balance ({counts.tolist()}). Skipping.")
             return None
         
-        df = pd.DataFrame(X_num.to_numpy(), columns=[f"feature_{i}" for i in range(X_num.shape[1])], dtype=np.float32)
+        X_scaled = np.nan_to_num(StandardScaler().fit_transform(X_num.to_numpy()), 0.0).astype(np.float32)
+        df = pd.DataFrame(X_scaled, columns=[f"feature_{i}" for i in range(X_scaled.shape[1])], dtype=np.float32)
         df["y"] = y_binary
         
         df.to_csv(clean_path, index=False)
@@ -131,13 +178,18 @@ def apply_attack(clean_path, method, rate):
     return metadata[0]["Path"]
 
 def extract_meta_features(X_chunk, y_chunk):
-    """Extracts PyMFE features for a single chunk."""
+    """Extracts all 95 C-Measures (72 PyMFE + 23 local kDN/quantile/centroid features) for a single chunk."""
+    y_bin = np.where(y_chunk == -1, 0, y_chunk).astype(int)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         mfe = MFE(groups=MFE_GROUPS, random_state=42)
-        mfe.fit(X_chunk, y_chunk)
+        mfe.fit(X_chunk, y_bin)
         features, values = mfe.extract()
-    return dict(zip(features, values))
+    record = dict(zip(features, values))
+    local_feats = extract_local_from_arrays(X_chunk, y_bin)
+    if local_feats:
+        record.update(local_feats)
+    return record
 
 def chunk_dataset_df(df, chunk_size=CHUNK_SIZE):
     """Subsamples a DataFrame into evenly sized chunks."""
@@ -227,20 +279,24 @@ def log_result_to_csv(filepath, rate, attack_type, num_points, eval_res, true_la
 
 def main():
     parser = argparse.ArgumentParser(description="Subsampling PoC Detector for Large Datasets (>20k rows)")
-    parser.add_argument("--rate", type=float, default=DEFAULT_RATE, help="Poisoning rate to evaluate (default: 0.20)")
+    parser.add_argument("--rate", type=float, default=DEFAULT_RATE, help="Poisoning rate to evaluate (default: 0.15)")
     parser.add_argument("--methods", nargs="+", default=DEFAULT_ATTACK_METHODS, choices=list(POISONER_MAP.keys()),
-                        help="Perturbation methods to evaluate (default: poissvm_svm random_flip_svm)")
+                        help="Perturbation methods to evaluate (default: poissvm_svm art_svm falfa_nn alfa_svm)")
     parser.add_argument("--include_feature_noise", action="store_true",
                         help="Also evaluate feature_noise_svm as a benign control (true_label=0)")
-    parser.add_argument("--chunk_size", type=int, default=CHUNK_SIZE, help="Rows per subsample chunk (default: 3000)")
+    parser.add_argument("--include_sln", action="store_true",
+                        help="Also evaluate random_flip_svm (uniform SLN) as a benign control (true_label=0)")
+    parser.add_argument("--chunk_size", type=int, default=CHUNK_SIZE, help=f"Rows per subsample chunk (default: {CHUNK_SIZE})")
     parser.add_argument("--agg", choices=["mean_prob", "majority_vote"], default="mean_prob",
                         help="Primary aggregation method (default: mean_prob, aligned with Section VI-A)")
-    parser.add_argument("--threshold", type=float, default=OPTIMAL_THRESHOLD,
-                        help=f"Binary decision threshold (default: {OPTIMAL_THRESHOLD})")
+    parser.add_argument("--threshold", type=float, default=None,
+                        help="Binary decision threshold (default: calibrated 10-seed threshold from detector_checkpoint.pkl)")
     parser.add_argument("--max_datasets", type=int, default=20, help="Target number of datasets (default: 20)")
     parser.add_argument("--results_csv", type=str, default=RESULTS_CSV, help="Output CSV path")
     parser.add_argument("--summary_json", type=str, default=SUMMARY_JSON, help="Output summary JSON path")
     args = parser.parse_args()
+    if args.threshold is None:
+        args.threshold = resolve_default_threshold()
 
     if not os.path.exists(MODEL_PATH):
         logger.error(f"Model missing at {MODEL_PATH}.")
@@ -249,6 +305,8 @@ def main():
     methods_to_run = list(args.methods)
     if args.include_feature_noise and "feature_noise_svm" not in methods_to_run:
         methods_to_run.append("feature_noise_svm")
+    if args.include_sln and "random_flip_svm" not in methods_to_run:
+        methods_to_run.append("random_flip_svm")
 
     os.makedirs(os.path.dirname(os.path.abspath(args.results_csv)), exist_ok=True)
     with open(args.results_csv, 'w', newline='') as f:

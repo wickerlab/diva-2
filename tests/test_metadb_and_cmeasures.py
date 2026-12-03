@@ -9,7 +9,7 @@ import pandas as pd
 import pymfe
 from sklearn.datasets import make_classification
 
-from scripts.analysis.local_cmeasures import LOCAL_FEATURE_COLS
+from scripts.analysis.local_cmeasures import LOCAL_FEATURE_COLS, extract_local_from_arrays
 from scripts.benchmark_utils import (
     CMEASURE_GROUPS,
     COMPLEXITY_COLS,
@@ -226,6 +226,27 @@ class TestPyMFEExtractionDeterminism(unittest.TestCase):
 
             res = _extract_single((p_large, None, ["complexity", "model-based", "landmarking"]))
             self.assertIsNone(res)
+
+    def test_poc_subsample_extracts_all_95_features_and_benign_controls(self):
+        import poc_subsample
+
+        self.assertEqual(
+            poc_subsample.BENIGN_METHODS,
+            {"clean", "feature_noise_svm", "random_flip_svm"},
+        )
+        X, y = make_classification(
+            n_samples=60,
+            n_features=6,
+            n_informative=4,
+            weights=[0.5, 0.5],
+            random_state=42,
+        )
+        rec = poc_subsample.extract_meta_features(X.astype(np.float32), y)
+        local_only = extract_local_from_arrays(X.astype(np.float32), y)
+        self.assertIsNotNone(local_only)
+        self.assertEqual(set(local_only.keys()), set(LOCAL_FEATURE_COLS))
+        expected_95 = set(CMEASURE_GROUPS["All-72"]) | set(LOCAL_FEATURE_COLS)
+        self.assertTrue(expected_95.issubset(set(rec.keys())))
 
 
 if __name__ == "__main__":
