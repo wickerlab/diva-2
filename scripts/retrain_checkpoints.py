@@ -144,7 +144,7 @@ def train_stage1_resumable(db_path: str, save_path: str, model_path: str) -> dic
         "lofo_results": dict(agg_lofo),
         "calibrated_thresholds": calibrated_thresholds,
     }
-    joblib.dump(results, save_path)
+    joblib.dump(results, save_path, compress=3)
     if os.path.exists(partial_path):
         os.remove(partial_path)
     logger.info(f"Saved final Stage 1 checkpoint to {save_path}")
@@ -359,7 +359,7 @@ def train_stage2_resumable(db_path: str, det_ckpt_path: str, save_path: str) -> 
         "ood_results_10seeds": ood_results_10seeds,
         "all_holdout_test_preds": all_holdout_test_preds,
     }
-    joblib.dump(mc_payload, save_path)
+    joblib.dump(mc_payload, save_path, compress=3)
     if os.path.exists(partial_path):
         os.remove(partial_path)
     logger.info(f"Saved final Stage 2 checkpoint to {save_path}")

@@ -51,20 +51,18 @@ class TaskModality(str, Enum):
 
 MODALITY_CONFIG = {
     TaskModality.TABULAR_BINARY: {
-        "valid_poisoners": ["alfa_svm", "feature_noise_svm", "random_flip_svm", "feature_collision", "art_svm", "poissvm_svm"]
+        "valid_poisoners": ["alfa_svm", "falfa_nn", "feature_noise_svm", "random_flip_svm", "feature_collision", "art_svm", "poissvm_svm"]
     },
     TaskModality.IMAGE_BINARY: {
-        "valid_poisoners": ["badnets", "learning_to_confuse", "metapoison", "witches_brew", "poison_frogs", "random_flip_svm", "alfa_svm", "feature_noise_svm"] 
+        "valid_poisoners": ["badnets", "learning_to_confuse", "metapoison", "witches_brew", "poison_frogs", "random_flip_svm", "alfa_svm", "falfa_nn", "feature_noise_svm"] 
     }
 }
 
 # Poisoners intentionally kept outside default MODALITY_CONFIG sampling to stay absent from meta_db_universal.csv:
 # - biggio_svm, bullseye_polytope: reserved as unseen out-of-MetaDB attacks for zero-shot / OOD evaluation (Chantier 3).
-# - falfa_nn: experimental NN label-flip variant superseded by alfa_svm in the canonical MetaDB.
 HELD_OUT_POISONERS = {
     "bullseye_polytope": "Unseen Vision Clean_Label evaluation attack",
     "biggio_svm": "Unseen Tabular Family_SVM evaluation attack",
-    "falfa_nn": "Experimental NN Label_Flip variant (not included in MetaDB)",
 }
 
 POISONER_MAP = {

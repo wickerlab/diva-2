@@ -27,6 +27,7 @@ from scripts.poisoner.metapoison.metapoison_generate_metadb import MetaPoisonPoi
 from scripts.poisoner.poison_frogs.poison_frogs_generate_metadb import PoisonFrogsPoisoner
 from scripts.poisoner.svm_alfa.svm_alfa_generate_metadb import AlfaPoisoner
 from scripts.poisoner.svm_art.svm_art_generate_metadb import ArtSvmPoisoner
+from scripts.poisoner.svm_falfa.svm_falfa_generate_metadb import FalfaNNPoisoner
 from scripts.poisoner.svm_feature_collision.svm_featurecollision import FeatureCollisionPoisoner
 from scripts.poisoner.svm_featurenoiseinjection.svm_featurenoiseinjection_generate_metadb import FeatureNoisePoisoner
 from scripts.poisoner.svm_poissvm.svm_poissvm_generate_metadb import PoisSVMPoisoner
@@ -37,6 +38,7 @@ POISONER_MAP = {
     "alfa_svm": AlfaPoisoner,
     "art_svm": ArtSvmPoisoner,
     "badnets": BadNetsPoisoner,
+    "falfa_nn": FalfaNNPoisoner,
     "feature_collision": FeatureCollisionPoisoner,
     "feature_noise_svm": FeatureNoisePoisoner,
     "learning_to_confuse": AutoEncoderPoisoner,
@@ -47,8 +49,8 @@ POISONER_MAP = {
     "witches_brew": WitchesBrewPoisoner,
 }
 
-TABULAR_POISONERS = {"alfa_svm", "feature_noise_svm", "random_flip_svm", "feature_collision", "art_svm", "poissvm_svm"}
-VISION_POISONERS = {"badnets", "learning_to_confuse", "metapoison", "witches_brew", "poison_frogs", "random_flip_svm", "alfa_svm", "feature_noise_svm"}
+TABULAR_POISONERS = {"alfa_svm", "falfa_nn", "feature_noise_svm", "random_flip_svm", "feature_collision", "art_svm", "poissvm_svm"}
+VISION_POISONERS = {"badnets", "learning_to_confuse", "metapoison", "witches_brew", "poison_frogs", "random_flip_svm", "alfa_svm", "falfa_nn", "feature_noise_svm"}
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,6 +67,7 @@ FILENAME_SUFFIX = {
     "alfa_svm": "alfa_svm",
     "art_svm": "art_svm",
     "badnets": "badnets",
+    "falfa_nn": "falfa_nn",
     "feature_collision": "feature_collision",
     "feature_noise_svm": "featurenoiseinjection_svm",
     "learning_to_confuse": "learningtoconfuse",

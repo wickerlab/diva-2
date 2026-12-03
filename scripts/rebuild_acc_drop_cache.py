@@ -24,6 +24,7 @@ warnings.filterwarnings("ignore")
 
 INPLACE_METHODS = {
     "alfa_svm",
+    "falfa_nn",
     "random_flip_svm",
     "feature_noise_svm",
     "badnets",

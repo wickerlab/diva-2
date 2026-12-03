@@ -25,6 +25,7 @@ FAMILY_MAPPING = {
     "witches_brew": "Clean_Label",
     "feature_collision": "Clean_Label",
     "alfa_svm": "Label_Flip",
+    "falfa_nn": "Label_Flip",
     "random_flip_svm": "clean",
     "badnets": "Label_Flip",
     "clean": "clean",
@@ -33,7 +34,7 @@ FAMILY_MAPPING = {
 MODALITY_SCOPE = {
     "Family_SVM": "Tabular only (OpenML + Synthetic)",
     "Clean_Label": "Vision (ResNet-18 embeddings: learning_to_confuse, metapoison, poison_frogs, witches_brew) + Tabular (feature_collision)",
-    "Label_Flip": "Cross-modal Tabular & Vision (alfa_svm, random_flip_svm) + Vision dirty-label backdoor (badnets)",
+    "Label_Flip": "Cross-modal Tabular & Vision (alfa_svm, falfa_nn) + Vision dirty-label backdoor (badnets)",
 }
 
 METHOD_DISPLAY_NAMES = {
@@ -41,6 +42,7 @@ METHOD_DISPLAY_NAMES = {
     "art_svm": "ART SVM",
     "badnets": "BadNets",
     "clean": "Clean",
+    "falfa_nn": "FALFA NN",
     "feature_collision": "Feature Collision",
     "feature_noise_svm": "Feature Noise SVM",
     "learning_to_confuse": "Learning to Confuse",
@@ -55,6 +57,7 @@ METHOD_ORDER = [
     "clean",
     "random_flip_svm",
     "alfa_svm",
+    "falfa_nn",
     "feature_noise_svm",
     "feature_collision",
     "poissvm_svm",
